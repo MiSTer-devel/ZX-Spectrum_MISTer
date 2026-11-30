@@ -80,7 +80,7 @@ always @(posedge CLK) begin
 	if(RESET) begin
 		ymreg     <= '{default:0};
 		ymreg[7]  <= '1;
-		ymreg[13] <= 8'h08; // Default envelope shape: continuous sawtooth (\\\\)
+		// R13 is left at 0: /RESET clears it (GI and Yamaha datasheets), the envelope restarts as shape 0
 		addr      <= '0;
 		env_reset <= 0;
 	end else begin
