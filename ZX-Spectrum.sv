@@ -150,6 +150,7 @@ reg  ce_7mp;
 reg  ce_7mn;
 
 reg  pause;
+reg  snap_ay_busy = 0;
 reg  cpu_en = 1;
 reg  ce_cpu_tp;
 reg  ce_cpu_tn;
@@ -158,8 +159,8 @@ reg  ce_wd1793;
 reg  ce_u765;
 reg  ce_spi;
 
-wire ce_cpu_p = cpu_en & cpu_p;
-wire ce_cpu_n = cpu_en & cpu_n;
+wire ce_cpu_p = cpu_en & cpu_p & ~snap_ay_busy;
+wire ce_cpu_n = cpu_en & cpu_n & ~snap_ay_busy;
 
 wire cpu_p = ~&turbo ? ce_cpu_tp : ce_cpu_sp;
 wire cpu_n = ~&turbo ? ce_cpu_tn : ce_cpu_sn;
@@ -704,6 +705,9 @@ wire        psg_sel = /*addr[0] &*/ addr[15] & ~addr[1];
 wire        psg_we  = psg_sel & ~nIORQ & ~nWR & nM1;
 wire        psg_rd  = psg_sel & addr[14];
 reg         psg_reset;
+reg         snap_ay_bdir = 0;
+reg         snap_ay_bc;
+reg   [7:0] snap_ay_di;
 reg         psg_active;
 
 wire        aud_reset = reset | psg_reset;
@@ -731,9 +735,9 @@ turbosound turbosound
 	.RESET(aud_reset),
 	.CLK(clk_aud),
 	.CE(ce_ym),
-	.BDIR(psg_we),
-	.BC(addr[14]),
-	.DI(cpu_dout),
+	.BDIR(snap_ay_busy ? snap_ay_bdir : psg_we),
+	.BC(snap_ay_busy ? snap_ay_bc : addr[14]),
+	.DI(snap_ay_busy ? snap_ay_di : cpu_dout),
 	.DO(psg_dout),
 
 	.ENABLE(~status[39]),
@@ -1506,6 +1510,8 @@ wire  [31:0] snap_status;
 wire   [2:0] snap_border;
 wire   [7:0] snap_1ffd;
 wire   [7:0] snap_7ffd;
+wire         snap_ay_valid;
+wire [135:0] snap_ay_regs;
 
 snap_loader #(ARCH_ZX48, ARCH_ZX128, ARCH_ZX3, ARCH_P128, ARCH_SCORP) snap_loader
 (
@@ -1534,8 +1540,37 @@ snap_loader #(ARCH_ZX48, ARCH_ZX128, ARCH_ZX3, ARCH_P128, ARCH_SCORP) snap_loade
 
    .border(snap_border),
    .reg_1ffd(snap_1ffd),
-   .reg_7ffd(snap_7ffd)
+   .reg_7ffd(snap_7ffd),
+
+   .ay_valid(snap_ay_valid),
+   .ay_regs(snap_ay_regs)
 );
+
+// Replay the snapshot AY registers through the AY bus while the CPU is held
+always @(posedge clk_sys) begin
+	reg       old_snap_reset;
+	reg [5:0] step;
+	reg [5:0] tick;
+
+	old_snap_reset <= snap_reset;
+	if(old_snap_reset & ~snap_reset & snap_ay_valid) begin
+		snap_ay_busy <= 1;
+		step <= 0;
+		tick <= 0;
+	end
+	else if(snap_ay_busy & ~reset) begin
+		// step 2n: select Rn, step 2n+1: write Rn, step 32: restore the selected register
+		snap_ay_bc   <= ~step[0];
+		snap_ay_di   <= step[5] ? {4'd0, snap_ay_regs[131:128]} :
+		                step[0] ? snap_ay_regs[step[4:1]*8 +: 8] : {4'd0, step[4:1]};
+		snap_ay_bdir <= tick[5:4] == 2'b01 || tick[5:4] == 2'b10;
+		tick <= tick + 1'd1;
+		if(&tick) begin
+			step <= step + 1'd1;
+			if(step[5]) snap_ay_busy <= 0;
+		end
+	end
+end
 
 wire        ss_active;
 wire        ss_joy_block;

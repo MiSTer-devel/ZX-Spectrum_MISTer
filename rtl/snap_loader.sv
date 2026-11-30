@@ -45,7 +45,10 @@ module snap_loader #(parameter ARCH_ZX48, ARCH_ZX128, ARCH_ZX3, ARCH_P128, ARCH_
 
 	output   [2:0] border,
 	output   [7:0] reg_1ffd,
-	output   [7:0] reg_7ffd
+	output   [7:0] reg_7ffd,
+
+	output         ay_valid,   // ay_regs hold the AY state of the loaded snapshot
+	output [135:0] ay_regs     // {selected register, R15..R0}
 );
 
 /*
@@ -180,6 +183,8 @@ assign hw = snap_hw;
 assign border = snap_border;
 assign reg_1ffd = snap_1ffd;
 assign reg_7ffd = snap_7ffd;
+assign ay_valid = snap_ay_valid;
+assign ay_regs = snap_ay;
 assign ioctl_wait = snap_wait;
 
 reg [211:0] snap_REG;
@@ -198,6 +203,11 @@ reg  [31:0] snap_status;
 reg   [2:0] snap_border;
 reg   [7:0] snap_1ffd;
 reg   [7:0] snap_7ffd;
+
+reg         snap_ay_valid;
+reg [135:0] snap_ay;
+reg         snap_ay_hdr;
+reg         snap_ay_inuse;
 
 // SNA 128K state machine states
 localparam SNA128_IDLE    = 3'd0;
@@ -286,11 +296,15 @@ always_ff @(posedge clk_sys) begin
 		snap_reset <= 1;
 		snap_hw <= 0;
 		sna128_state <= SNA128_IDLE;
+		snap_ay_valid <= 0;
+		snap_ay_hdr <= 0;
 	end
 
 	//finish download
 	if(old_download && ~ioctl_download) begin
 		sna128_state <= SNA128_IDLE;
+		// 128K-class models always carry the AY state, 48K only when marked as in use
+		snap_ay_valid <= snap_ay_hdr && snap_hw && (snap_hw != ARCH_ZX48 || snap_ay_inuse);
 		if(snap_hw) begin
 			snap_REGSet <= 1;
 			hold <= '1;
@@ -477,7 +491,13 @@ always_ff @(posedge clk_sys) begin
 								10: snap_hw <= ARCH_SCORP; //Scorpion (ZS-256)
 					 endcase
 				35: snap_7ffd <= ioctl_data;
-				//37: snap_mhw  <= ioctl_data[7];
+				37: snap_ay_inuse <= ioctl_data[2];
+				38: begin
+						snap_ay[135:128] <= ioctl_data;
+						snap_ay_hdr <= 1;
+					 end
+				39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54:
+					 snap_ay[(ioctl_addr[6:0]-7'd39)*8 +: 8] <= ioctl_data;
 				86: snap_1ffd <= ioctl_data;
 			endcase
 			else case(ioctl_addr[6:0]) // SNA
