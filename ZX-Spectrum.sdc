@@ -79,6 +79,7 @@ set_false_path -from {emu|kbd|Fn*}
 set_false_path -from {emu|kbd|mod*}
 set_false_path -from {emu|plus3}
 set_false_path -from {emu|zx48}
+set_false_path -from {emu|new_vmode}
 set_false_path -from {emu|p1024}
 set_false_path -from {emu|pf1024}
 set_false_path -from {emu|hps_io|status[*]}
