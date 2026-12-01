@@ -41,6 +41,9 @@ reg  [3:0] state;
 reg [16:0] tick;
 reg [30:0] pulse_len;
 reg [30:0] dur;
+reg [30:0] ndur;
+reg        nlevel;
+reg        nvalid;
 reg        emit;
 reg        level;
 reg [31:0] tag;
@@ -74,6 +77,7 @@ always @(posedge clk) begin
 	if(restart_tape) begin
 		state     <= ST_START;
 		pulse_len <= 0;
+		nvalid    <= 0;
 		emit      <= 0;
 		pzx_req   <= pzx_ack;
 		cass_read <= 1;
@@ -97,16 +101,30 @@ always @(posedge clk) begin
 		end
 		else playing <= cass_motor;
 
+		// the FSM prepares the next pulse while the current one plays,
+		// its edge comes exactly when the current one ends
 		if(pulse_len) begin
 			if(ce) begin
 				tick <= tick + 17'd3500;
 				if(tick >= (PZX_MS - 3500)) begin
 					tick <= tick - (PZX_MS - 3500);
 					pulse_len <= pulse_len - 1'd1;
+					if(pulse_len == 1 && nvalid) begin
+						cass_read <= nlevel;
+						pulse_len <= ndur;
+						nvalid    <= 0;
+					end
 				end
 			end
 		end
-		else tick <= 0;
+		else begin
+			tick <= 0;
+			if(nvalid) begin
+				cass_read <= nlevel;
+				pulse_len <= ndur;
+				nvalid    <= 0;
+			end
+		end
 
 		new_block <= 0;
 		stop      <= 0;
@@ -116,11 +134,12 @@ always @(posedge clk) begin
 			emit  <= 0;
 			level <= ~level;
 			if(dur) begin
-				cass_read <= level;
-				pulse_len <= dur;
+				nlevel <= level;
+				ndur   <= dur;
+				nvalid <= 1;
 			end
 		end
-		else if(playing && !pulse_len && (nofetch || (pzx_req == pzx_ack)) && !restart_block) begin
+		else if(playing && !nvalid && (state != ST_STOP || !pulse_len) && (nofetch || (pzx_req == pzx_ack)) && !restart_block) begin
 
 			case(state)
 			ST_START: begin
@@ -340,6 +359,7 @@ always @(posedge clk) begin
 
 		if(skip_block && (state != ST_START) && (state != ST_HDR) && (state != ST_SKIP)) begin
 			pulse_len <= 0;
+			nvalid    <= 0;
 			emit      <= 0;
 			state     <= ST_SKIP;
 		end
@@ -349,6 +369,7 @@ always @(posedge clk) begin
 			offs      <= 0;
 			hi        <= 0;
 			pulse_len <= 0;
+			nvalid    <= 0;
 			emit      <= 0;
 			pzx_req   <= ~pzx_ack;
 			brws_pend <= 0;
