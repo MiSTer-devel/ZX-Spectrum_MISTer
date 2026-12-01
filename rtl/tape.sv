@@ -30,7 +30,8 @@
 module tape 
 (
 	input         clk_sys,
-	input         ce,
+	input         ce_half, // the logic steps on it
+	input         ce,      // tape time, falls on ce_half
 
 	input         mode48k,
 	input         turbo,
@@ -64,6 +65,7 @@ localparam  CLOCK = 32'd3500000;
 tzxplayer #(.TZX_MS(CLOCK/1000)) tzxplayer
 (
 	.clk(clk_sys),
+	.clk_en(ce_half),
 	.ce(ce),
 	.tzx_req(tzx_req),
 	.tzx_ack(tzx_ack),
@@ -83,6 +85,7 @@ tzxplayer #(.TZX_MS(CLOCK/1000)) tzxplayer
 pzxplayer #(.PZX_MS(CLOCK/1000)) pzxplayer
 (
 	.clk(clk_sys),
+	.clk_en(ce_half),
 	.ce(ce),
 	.pzx_req(pzx_req),
 	.pzx_ack(tzx_ack),
@@ -134,7 +137,7 @@ wire        plr_stop      = tape_mode[0] ? pzx_stop      : tzx_stop;
 wire        plr_stop48k   = tape_mode[0] ? pzx_stop48k   : tzx_stop48k;
 wire        plr_new_block = tape_mode[0] ? pzx_new_block : tzx_new_block;
 
-always @(posedge clk_sys) begin
+always @(posedge clk_sys) if(ce_half) begin
 	reg old_pause, old_prev, old_next, old_ready, old_rden;
 
 	reg [24:0] blk_list[128];
@@ -517,6 +520,7 @@ module smart_tape
 (
 	input         reset,
 	input         clk_sys,
+	input         ce_half,
 	input         ce,
 
 	input         mode48k,
@@ -595,7 +599,6 @@ always @(posedge clk_sys) begin
 	reg old_ula_rd;
 
 	old_m1 <= m1;
-	old_download <= ioctl_download;
 
 	if(m1 & ~old_m1) begin
 		if((addr == 'h5ED) & rom_en) stdload <= 1;
@@ -625,8 +628,12 @@ always @(posedge clk_sys) begin
 		end
 	end
 
-	if(reset | (prev & next) | ioctl_download) {tape_ready, allow_turbo} <= 0;
-	if(old_download & ~ioctl_download)         {tape_ready, allow_turbo, tape_mode_reg} <= {1'b1, ~stdload & !tape_mode, tape_mode};
+	// the tape logic steps on ce_half: change its mode inputs on ce_half only
+	if(ce_half) begin
+		old_download <= ioctl_download;
+		if(reset | (prev & next) | ioctl_download) {tape_ready, allow_turbo} <= 0;
+		if(old_download & ~ioctl_download)         {tape_ready, allow_turbo, tape_mode_reg} <= {1'b1, ~stdload & !tape_mode, tape_mode};
+	end
 end
 
 endmodule
