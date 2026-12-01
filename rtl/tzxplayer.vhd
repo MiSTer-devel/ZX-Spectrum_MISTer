@@ -153,25 +153,27 @@ begin
 			--cass_read <= '1';
 		end if;	
 
-		if pulse_len /= 0 then
-			if ce = '1' then
-				tick_cnt <= tick_cnt + 3500;
-				if tick_cnt >= (TZX_MS - 3500) then
-					tick_cnt <= tick_cnt - (TZX_MS - 3500);
+		-- wave_cnt counts the time since the last edge, also while the FSM prepares the
+		-- next pulse, so that time is taken out of the pulse instead of added to it
+		if pulse_len = 0 and (playing = '0' or ms_counter /= 0 or tzx_state = TZX_HEADER) then
+			tick_cnt <= (others => '0');
+			wave_cnt <= (others => '0');
+		elsif ce = '1' then
+			tick_cnt <= tick_cnt + 3500;
+			if tick_cnt >= (TZX_MS - 3500) then
+				tick_cnt <= tick_cnt - (TZX_MS - 3500);
+				if wave_cnt /= x"FFFF" then
 					wave_cnt <= wave_cnt + 1;
-					if wave_cnt = pulse_len then
-						wave_cnt <= (others => '0');
-						cass_read <= wave_period;
-						wave_period <= not wave_period;
-						if wave_period = end_period then
-							pulse_len <= (others => '0');
-						end if;
+				end if;
+				if pulse_len /= 0 and wave_cnt >= pulse_len - 1 then
+					wave_cnt <= (others => '0');
+					cass_read <= wave_period;
+					wave_period <= not wave_period;
+					if wave_period = end_period then
+						pulse_len <= (others => '0');
 					end if;
 				end if;
 			end if;
-		else
-			tick_cnt <= (others => '0');
-			wave_cnt <= (others => '0');
 		end if;
 
 		loop_start <= '0';
@@ -277,6 +279,11 @@ begin
 							wave_period <= '0';
 							end_period <= '0';
 							cass_read <= '0';
+							-- next ms without a reload step
+							if pause_len /= 0 then
+								pause_len <= pause_len - 1;
+								ms_counter <= conv_std_logic_vector(TZX_MS, 16);
+							end if;
 						end if;
 					end if;
 				elsif pause_len /= 0 then
@@ -525,8 +532,7 @@ begin
 					tzx_state <= TZX_DIRECT3;
 				end if;
 
-				pulse_len <= zero_l;
-				cass_read <= tap_fifo_do(CONV_INTEGER(bit_cnt));
+				pulse_len <= zero_l; -- the sample is output when it ends, like a pulse edge
 				wave_period <= tap_fifo_do(CONV_INTEGER(bit_cnt));
 				end_period <= tap_fifo_do(CONV_INTEGER(bit_cnt));
 
