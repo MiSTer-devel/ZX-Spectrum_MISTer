@@ -42,7 +42,7 @@ assign HDMI_BOB_DEINT = 0;
 
 localparam ARCH_ZX48  = 5'b011_00; // ZX 48
 localparam ARCH_ZX128 = 5'b000_01; // ZX 128/+2
-localparam ARCH_ZX3   = 5'b100_01; // ZX 128 +3
+localparam ARCH_ZX3   = 5'b100_11; // ZX 128 +3 (+2A/+3 timings)
 localparam ARCH_P48   = 5'b011_10; // Pentagon 48
 localparam ARCH_P128  = 5'b000_10; // Pentagon 128
 localparam ARCH_P1024 = 5'b001_10; // Pentagon 1024
@@ -91,7 +91,7 @@ localparam CONF_STR = {
 	"P2O[14],ULA+,Enabled,Disabled;",
 	"D3P2OP,Snow Bug,Disabled,Enabled;",
 	"P2-;",
-	"P2O[9:8],Video Timings,ULA-48,ULA-128,Pentagon;",
+	"P2O[9:8],Video Timings,ULA-48,ULA-128,Pentagon,+2A/+3;",
 	"P2O[12:10],Memory,Spectrum 128K/+2,Pentagon 1024K,Profi 1024K,Spectrum 48K,Spectrum +2A/+3;",
 	"P2-;",
 	"P2O[33:32],MMC Mode,Auto(VHD),SD Card 14MHz,SD Card 28MHz;",
@@ -562,13 +562,18 @@ end
 
 
 ////////////////////  ULA PORT  ///////////////////
+wire      ula_nWR;
 reg [2:0] border_color;
 reg       ear_out;
 reg       mic_out;
 
 always @(posedge clk_sys) begin
 	if(reset) {ear_out, mic_out} <= 2'b00;
-	else if(io_wr & ~addr[0]) begin
+	else if((&turbo & mZX) ? ~ula_nWR : (io_wr & ~addr[0])) begin
+		// Sinclair machines at the original speed: the port is written when
+		// the ULA takes the IO cycle, after its contention (see ULA nPortWR).
+		// In turbo the ULA clock no longer follows the CPU, so the CPU's own
+		// cycle is used; Pentagon keeps its timing as it was.
 		border_color <= cpu_dout[2:0];
 		ear_out <= cpu_dout[4]; 
 		mic_out <= cpu_dout[3];
@@ -751,6 +756,7 @@ always @(posedge clk_sys) begin
 	case(status[9:8])
 		      0: {mZX, m128} <= 2'b10;
 		      1: {mZX, m128} <= 2'b11;
+		      3: {mZX, m128} <= 2'b11;   // +2A/+3: the 128K raster
 		default: {mZX, m128} <= 2'b00;
 	endcase
 end
@@ -764,7 +770,14 @@ wire       snow_ena = status[25] & &turbo & ~plus3;
 wire       I,R,G,B;
 wire [7:0] ulap_color;
 
-ULA ULA(.*, .din(cpu_dout), .page_ram(page_ram[2:0]));
+wire       timing_p3 = (status[9:8] == 3);   // +2A/+3 gate array timings
+
+// +2A/+3: the gate array contends RAM banks 4..7, wherever they are paged
+wire       contend_p3 = page_special ?
+                        ((addr[15:14] == 2'b11) ? (~page_reg_plus3[2] & page_reg_plus3[1]) : |page_reg_plus3[2:1]) :
+                        ((addr[15:14] == 2'b01) | ((addr[15:14] == 2'b11) & page_ram[2]));
+
+ULA ULA(.*, .din(cpu_dout), .page_ram(page_ram[2:0]), .nPortWR(ula_nWR), .plus3(timing_p3));
 
 wire ce_sys = ce_7mp | (mode512 & ce_7mn);
 reg ce_sys1;

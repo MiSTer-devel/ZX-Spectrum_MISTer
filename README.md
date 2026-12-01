@@ -23,6 +23,15 @@ Some verilog models from Till Harbaum [Spectrum](https://github.com/mist-devel/m
 - [Turbosound-FM](http://speccy.info/TurboSound_FM) (dual YM2203 incl. dual YM2149)
 - SAA1099
 
+### Timing accuracy:
+- **Video Timings** in the OSD: ULA-48, ULA-128, Pentagon and **+2A/+3** (chosen independently of the memory model; Alt+F3 and +3 snapshots select it).
+- **48K** and **128K/+2**: memory and IO contention as on the real ULA.
+- **+2A/+3**: the gate array's own contention. RAM banks 4-7 are contended wherever they are paged, the pattern is 1,0,7,6,5,4,3,2, and only real memory accesses are held (no IO, internal T-state or refresh contention). Port $FF has no floating bus.
+- **Border** (48K, 128K, +2A/+3): port $FE is written when the ULA takes the IO cycle, after its contention. On the 48K/128K the colour is taken a T-state after the 8-pixel group starts, on the +2A/+3 a group later. The picture is delayed by 2 pixels (8 on the +2A/+3) to allow for this. Pentagon border timing is unchanged.
+- **Floating bus** (port $FF on 48K/128K): FF FF FF bitmap attr bitmap attr FF over each 8 T-states, as on a real 48K.
+- **Interrupt length**: 32 T-states on the 48K and +2A/+3, 36 on the 128K/+2 and Pentagon.
+- **Fast tape load** no longer runs the CPU in turbo during the gap after a TAP data block, so a program started right after its LOAD begins at the normal speed (Shock detects the machine this way).
+
 ### Installation:
 Copy the *.rbf to the root folder, copy boot.rom to games/Spectrum/ on the SD card.
 

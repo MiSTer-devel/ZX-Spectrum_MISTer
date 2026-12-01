@@ -43,6 +43,7 @@ module ULA
 	input         nRD,
 	input         nWR,
 	output        nINT,
+	output        nPortWR,
 
 	// VRAM interfacing
 	output [14:0] vram_addr,
@@ -65,6 +66,8 @@ module ULA
 	input         snow_ena,
 	input         mZX,
 	input         m128,
+	input         plus3,       // +2A/+3 gate array timings
+	input         contend_p3,  // +2A/+3: the address is in RAM bank 4..7
 	input         page_scr,
 	input   [2:0] page_ram,
 	input   [2:0] border_color,
@@ -78,9 +81,19 @@ module ULA
 	output        I,R,G,B
 );
 
+// +2A/+3 timing: the 128K raster, but the gate array's own contention, a
+// 32 T-state interrupt and no floating bus on port $FF.
+wire p3 = plus3 & mZX & m128;
+wire int36 = ~mZX | (m128 & ~p3);
+
 assign vram_addr = vaddr;
 assign nINT      = ~INT;
-assign port_ff   = tmx_using_ff ? {2'b00, tmx_cfg} : mZX ? ff_data : 8'hFF;
+assign port_ff   = tmx_using_ff ? {2'b00, tmx_cfg} : (mZX & ~p3) ? ff_bus[31:24] : 8'hFF;
+
+// The ULA port is written once the ULA itself has seen the IO cycle (IORQ
+// as latched in the CPU clock's low phase), so not before the contention of
+// an OUT to $FE is over - as on the real machine.
+assign nPortWR   = addr[0] | nIORQ | ioreqtw3 | nWR;
 
 // Pixel clock
 reg  [8:0] hc = 0;
@@ -169,20 +182,26 @@ always @(posedge clk_sys) begin
 		if( mZX && (vc_next == 248) && (hc_next == (m128 ? 8 : 4))) INT <= 1;
 		if(!mZX && (vc_next == 239) && (hc_next == 326)) INT <= 1;
 
-		if(INT)  INTCnt <= ((m128 && INTCnt == 71) || (~m128 && INTCnt == 63)) ? 7'd0 : (INTCnt + 1'd1);
+		// INT is 32 T-states on the 48K and the +2A/+3, 36 on the 128K/+2
+		// and the Pentagon (libspectrum's figures)
+		if(INT)  INTCnt <= ((int36 && INTCnt == 71) || (~int36 && INTCnt == 63)) ? 7'd0 : (INTCnt + 1'd1);
 		if(INTCnt == 0) INT <= 0;
 
 		if(hc_next[2:0] == 4) begin
 			SRegister <= VidEN ? bits : 8'd0;
 			hiSRegister <= VidEN ? {bits, attr} : 16'd0;
 			AttrOut <= tmx_hi ? hiattr : VidEN ? attr : {2'b00,border_color,border_color};
+			AttrBrd <= ~tmx_hi & ~VidEN;
 		end else begin
 			SRegister   <= {SRegister[6:0],   1'b0};
 			hiSRegister <= {hiSRegister[14:0],1'b0};
 		end
 
 		//1T update for border in Pentagon mode
-		if(!mZX & ((hc_next<12) | (hc_next>267) | (vc>=192))) AttrOut <= tmx_hi ? hiattr : {2'b00,border_color,border_color};
+		if(!mZX & ((hc_next<12) | (hc_next>267) | (vc>=192))) begin
+			AttrOut <= tmx_hi ? hiattr : {2'b00,border_color,border_color};
+			AttrBrd <= ~tmx_hi;
+		end
 
 		if(hc_next[3]) VidEN <= ~Border;
 	
@@ -216,6 +235,12 @@ always @(posedge clk_sys) begin
 		end
 
 		if (hc_next[3:0] == 1) ff_data <= 255;
+
+		// The floating bus reaches the CPU two T-states after the fetch
+		// takes the byte: a real 48K gives FF FF FF bmp attr bmp attr FF
+		// over the eight T-states counted from 14335 (as measured with
+		// ulatest3), and the fetch here runs that much ahead of it.
+		ff_bus <= {ff_bus[23:0], ff_data};
 	end
 end
 
@@ -226,6 +251,7 @@ assign hipalette = '{8'b01111000, 8'b01110001, 8'b01101010, 8'b01100011,
 reg        INT    = 0;
 reg  [6:0] INTCnt = 1;
 reg  [7:0] ff_data;
+reg [31:0] ff_bus;
 
 reg  [7:0] SRegister;
 reg [15:0] hiSRegister;
@@ -240,10 +266,44 @@ reg [15:0] hibits;
 reg  [7:0] attr;
 wire [7:0] hiattr  = hipalette[tmx_cfg[5:3]];
 wire       stdpage = tmx_using_ff | ~tmx_ena;
-wire       Pixel = tmx_hi ? hiSRegister[15] : SRegister[7] ^ (AttrOut[7] & FlashCnt[4]);
 
-assign     {I,G,R,B} = Pixel ? {AttrOut[6],AttrOut[2:0]} : {AttrOut[6],AttrOut[5:3]};
-assign     ulap_color = palette[(tmx_hi ? hiSRegister[15] : SRegister[7]) ? {AttrOut[7:6],1'b0,AttrOut[2:0]} : {AttrOut[7:6],1'b1,AttrOut[5:3]}];
+// Where an OUT to the border lands against the paper.
+//
+// 48K and 128K take the border colour a T-state later than the group it is
+// shown in starts: an OUT whose IO cycle begins up to 3 T-states past the
+// nominal time of a group still colours it (btime: 14112..14115 for the last
+// border line's first group on a 48K, as ep4spectrum measured on a real
+// machine). The +2A/+3 gate array takes it a whole group (4 T-states) later
+// still. Both moments come after the fetch has loaded the group, so the
+// picture is delayed - two pixels, or eight on the +2A/+3 - and the border
+// is sampled at that moment.
+//
+// Pentagon (border updated every pixel) and the Timex modes are left as
+// they were.
+reg        AttrBrd;                 // AttrOut holds border, not an attribute
+reg  [7:0] dAttr[8];
+reg  [7:0] dSBit, dBrd;
+reg  [2:0] brd_late, brd_p3;
+
+always @(posedge clk_sys) if(ce_7mn) begin
+	dAttr[0] <= AttrOut;
+	for(int i = 1; i < 8; i++) dAttr[i] <= dAttr[i-1];
+	dSBit <= {dSBit[6:0], SRegister[7]};
+	dBrd  <= {dBrd[6:0], AttrBrd};
+	if(hc_next[2:0] == 3'd6) brd_late <= border_color;
+	if(hc_next[2:0] == 3'd4) brd_p3   <= border_color;
+end
+
+wire       late  = mZX & ~p3 & ~tmx_hi;   // 48K, 128K
+wire       late3 = p3 & ~tmx_hi;          // +2A/+3
+wire [7:0] AttrE = late  ? (dBrd[1] ? {2'b00, brd_late, brd_late} : dAttr[1]) :
+                   late3 ? (dBrd[7] ? {2'b00, brd_p3,   brd_p3}   : dAttr[7]) : AttrOut;
+wire       SBit  = late ? dSBit[1] : late3 ? dSBit[7] : SRegister[7];
+
+wire       Pixel = tmx_hi ? hiSRegister[15] : SBit ^ (AttrE[7] & FlashCnt[4]);
+
+assign     {I,G,R,B} = Pixel ? {AttrE[6],AttrE[2:0]} : {AttrE[6],AttrE[5:3]};
+assign     ulap_color = palette[(tmx_hi ? hiSRegister[15] : SBit) ? {AttrE[7:6],1'b0,AttrE[2:0]} : {AttrE[7:6],1'b1,AttrE[5:3]}];
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -255,10 +315,27 @@ reg  rfsht23;
 wire ioreq_n      = (addr[0] & ~(ulap_acc & ulap_avail)) | nIORQ;
 wire clkwait_next = hc_next[2] | hc_next[3];
 wire ulaContend   = clkwait_next & ~Border_next & CPUClk & ioreqtw3;
-wire contendAddr  = ((addr[15:14] == 2'b01) | (m128 & (addr[15:14] == 2'b11) & page_ram[0]));
+wire contendULA   = ((addr[15:14] == 2'b01) | (m128 & (addr[15:14] == 2'b11) & page_ram[0]));
+wire contendAddr  = p3 ? contend_p3 : contendULA;
 wire memContend   = ioreq_n & mreqt23 & contendAddr;
 wire ioContend    = ~ioreq_n;
-wire next_clk     = hc_next[0] | (mZX & ulaContend & (memContend | ioContend));
+
+// +2A/+3. The gate array does not look at the address alone, as the ULA
+// does: it holds the CPU only for a real memory access - MREQ low, and not
+// the refresh - so internal T-states and IO are never contended. It holds
+// in the T-state after MREQ falls, until the one free T-state of each eight,
+// which gives FUSE's 1,0,7,6,5,4,3,2 against the T-state the cycle began,
+// over the same 14361 + 228*line window as the 128K. A hold begun in the
+// last group may run on past the window to that free T-state.
+reg  mreq_hi;     // MREQ as latched in the low phase before the last one
+reg  p3hold;      // the gate array held the clock on the last tick
+wire vscr_next    = ~((vc_next[7] & vc_next[6]) | vc_next[8]);
+wire p3wait       = (hc_next[3:1] != 3'd4);
+wire p3win        = vscr_next & (hc_next >= 9'd6) & (hc_next < 9'd262);
+wire p3cont       = vscr_next & (hc_next >= 9'd6) & (hc_next < 9'd264);
+wire p3stall      = p3 & CPUClk & ~mreqt23 & mreq_hi & nRFSH & contendAddr & p3wait & (p3win | (p3hold & p3cont));
+
+wire next_clk     = hc_next[0] | (mZX & ~p3 & ulaContend & (memContend | ioContend)) | p3stall;
 
 reg  next_clk_r;
 
@@ -266,7 +343,11 @@ assign ce_cpu_sp = ce_7mn & (~CPUClk &  next_clk_r);
 assign ce_cpu_sn = ce_7mn & ( CPUClk & ~next_clk_r);
 
 always @(posedge clk_sys) begin
-	if(ce_7mn) CPUClk <= next_clk;
+	if(ce_7mn) begin
+		CPUClk <= next_clk;
+		p3hold <= p3stall;
+		if(CPUClk & ~next_clk) mreq_hi <= mreqt23;
+	end
 	if(ce_7mp) next_clk_r <= next_clk;
 
 	if(~CPUClk) begin

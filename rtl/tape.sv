@@ -140,7 +140,12 @@ always @(posedge clk_sys) begin
 		end
 	end
 
-	active <= !play_pause && read_cnt;
+	// Not during the gap after a data block. The player keeps running for up
+	// to a second there before it pauses, and "Fast tape load" would run the
+	// CPU at 56MHz all that time - so a program started right after its LOAD
+	// ran its first moments in turbo. Shock measures the machine by counting
+	// a loop over one frame at exactly that point, and took a 48K for a 128K.
+	active <= !play_pause && read_cnt && !(tape_mode == 2'b00 && state == 4 && !blocksz && blk_type);
 	available <= |read_cnt;
 
 	old_ready <= tape_ready;
