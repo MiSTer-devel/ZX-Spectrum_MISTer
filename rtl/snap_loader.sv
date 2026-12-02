@@ -40,8 +40,8 @@ module snap_loader #(parameter ARCH_ZX48, ARCH_ZX128, ARCH_ZX3, ARCH_P128, ARCH_
 
 	output         reset,
 	output         hwset,
-	output   [4:0] hw,
-	input    [4:0] hw_ack,
+	output   [5:0] hw,
+	input    [5:0] hw_ack,
 
 	output   [2:0] border,
 	output   [7:0] reg_1ffd,
@@ -197,7 +197,7 @@ reg         snap_wr;
 
 reg         snap_reset;
 reg         snap_hwset;
-reg   [4:0] snap_hw;
+reg   [5:0] snap_hw;
 reg  [31:0] snap_status;
 
 reg   [2:0] snap_border;
@@ -310,7 +310,7 @@ always_ff @(posedge clk_sys) begin
 			hold <= '1;
 			// Only change machine type if memory architecture differs
 			// (preserve Pentagon timing when loading 128K snapshot on Pentagon)
-			if(snap_hw[4:2] == hw_ack[4:2]) begin
+			if(snap_hw[5:3] == hw_ack[5:3]) begin
 				snap_reset <= 0; // Compatible - skip hw change, exit reset immediately
 			end else begin
 				snap_hwset <= 1; // Incompatible - request machine type change
