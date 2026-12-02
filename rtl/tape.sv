@@ -123,6 +123,11 @@ wire        pzx_stop;
 wire        pzx_stop48k;
 wire        pzx_new_block;
 
+// TAP pulse length less the time since the last edge (at least one tick)
+function [12:0] tap_due(input [12:0] len, input [12:0] lag);
+	tap_due = ({1'b0, len} > {1'b0, lag} + 14'd1) ? len - lag - 1'd1 : 13'd1;
+endfunction
+
 wire        plr_audio     = tape_mode[0] ? pzx_audio     : tzx_audio;
 wire        plr_req       = tape_mode[0] ? pzx_req       : tzx_req;
 wire        plr_stop      = tape_mode[0] ? pzx_stop      : tzx_stop;
@@ -137,6 +142,7 @@ always @(posedge clk_sys) begin
 	reg  [5:0] hdrsz;
 	reg [15:0] pilot;
 	reg [12:0] tick;
+	reg [12:0] tlag;
 	reg  [7:0] state;
 	reg [31:0] bitcnt;
 	reg [31:0] timeout;
@@ -297,10 +303,16 @@ always @(posedge clk_sys) begin
 			if(!play_pause & (read_cnt || state)) begin
 				if(tick) begin
 					tick <= tick - 1'b1;
-					if(tick == 1) audio_out <= ~audio_out;
+					if(tick == 1) begin
+						audio_out <= ~audio_out;
+						tlag <= 0;
+					end
 				end else begin
+					// time since the last edge, taken out of the next pulse
+					if(~&tlag) tlag <= tlag + 1'd1;
 					case(state)
 						0: begin  //new block
+								tlag  <= 0;
 								hdrsz <= 2;
 								read_done <= 0;
 								pilot <= turbo ? 16'd20 : 16'd3220;
@@ -315,7 +327,7 @@ always @(posedge clk_sys) begin
 									end
 								end else begin
 									if(pilot) begin
-										tick <= 2168;
+										tick <= tap_due(2168, tlag);
 										pilot <= pilot - 1'b1;
 									end else begin
 										blk_type <= din_r[7];
@@ -330,15 +342,15 @@ always @(posedge clk_sys) begin
 							end
 						2: begin
 								if(pilot) begin
-									tick  <= 2168;
+									tick  <= tap_due(2168, tlag);
 									pilot <= pilot - 1'b1;
 								end else begin
-									tick  <= 667;
+									tick  <= tap_due(667, tlag);
 									state <= state + 1'b1;
 								end
 							end
 						3: begin
-								tick <= 735;
+								tick <= tap_due(735, tlag);
 								state <= state + 1'b1;
 							end
 						4: begin  //data
@@ -376,8 +388,7 @@ always @(posedge clk_sys) begin
 							end
 						5: begin
 								if(bitcnt) begin
-									if(data[7]) tick <= 1710;
-										else tick <= 855;
+									tick  <= tap_due(data[7] ? 13'd1710 : 13'd855, tlag);
 									state <= state + 1'b1;
 								end else begin
 									blocksz <= blocksz - 1'b1;
@@ -385,8 +396,7 @@ always @(posedge clk_sys) begin
 								end
 							end
 						6: begin
-								if(data[7]) tick <= 1710;
-									else tick <= 855;
+								tick   <= tap_due(data[7] ? 13'd1710 : 13'd855, tlag);
 								data   <= {data[6:0], 1'b0};
 								bitcnt <= bitcnt - 1'b1;
 								state  <= state - 1'b1;
