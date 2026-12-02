@@ -26,6 +26,15 @@ Some verilog models from Till Harbaum [Spectrum](https://github.com/mist-devel/m
 - SAA1099
 - Covox (8-bit DAC) on port #FB, #DD (Scorpion) or #5F/#3F stereo (Profi), disabled by default
 
+### Timing accuracy:
+- **Video Timings** in the OSD: ULA-48, ULA-128, Pentagon and Scorpion, chosen independently of the memory model, with one exception: **ULA-128** with the **Spectrum +2A/+3** memory gives the +2A/+3 timings instead of the 128K/+2 ones. Alt+F3 and +3 snapshots select this pair.
+- **48K** and **128K/+2**: memory and IO contention as on the real ULA.
+- **+2A/+3**: the gate array's own contention. RAM banks 4-7 are contended wherever they are paged, the pattern is 1,0,7,6,5,4,3,2, and only real memory accesses are held (no IO, internal T-state or refresh contention). Port $FF has no floating bus.
+- **Border** (48K, 128K, +2A/+3): port $FE is written when the ULA takes the IO cycle, after its contention. On the 48K/128K the colour is taken a T-state after the 8-pixel group starts, on the +2A/+3 a group later. The picture is delayed by 2 pixels (8 on the +2A/+3) to allow for this. Pentagon and Scorpion border timing is unchanged.
+- **Floating bus** (port $FF on 48K/128K): FF FF FF bitmap attr bitmap attr FF over each 8 T-states, as on a real 48K.
+- **Interrupt length**: 36 T-states on the 128K/+2, 32 on the other machines.
+- **Fast tape load** no longer runs the CPU in turbo during the gap after a TAP data block, so a program started right after its LOAD begins at the normal speed (Shock detects the machine this way).
+
 ### Installation:
 Copy the *.rbf to the root folder, copy boot.rom to games/Spectrum/ on the SD card.
 
@@ -124,7 +133,7 @@ Make sure boot1.rom and files inside VHD (or SD card) are from the same ESXDOS v
 Quick switch between models:
 - Alt+F1 - ZX Spectrum 48K (48KB, ULA-48)
 - Alt+F2 - ZX Spectrum 128K (128KB/+2, ULA-128)
-- Alt+F3 - ZX Spectrum +3 (128KB +3, ULA-128)
+- Alt+F3 - ZX Spectrum +3 (128KB +3, ULA-128 with +2A/+3 timings)
 - Alt+F4 - Pentagon 48K (48KB, Pentagon)
 - Alt+F5 - Pentagon 128K (128KB, Pentagon)
 - Alt+F6 - Pentagon 1024K (1024KB, Pentagon)

@@ -681,13 +681,14 @@ end
 
 
 ////////////////////  ULA PORT  ///////////////////
+wire      ula_nWR;
 reg [2:0] border_color = 3'b000;   // Scorpion reads this before write
 reg       ear_out;
 reg       mic_out;
 
 always @(posedge clk_sys) begin
 	if(reset) {ear_out, mic_out} <= 2'b00;
-	else if(io_wr & ~addr[0]) begin
+	else if((&turbo & mZX & ~scorp_tim) ? ~ula_nWR : (io_wr & ~addr[0])) begin
 		border_color <= cpu_dout[2:0];
 		ear_out <= cpu_dout[4]; 
 		mic_out <= cpu_dout[3];
@@ -979,8 +980,12 @@ wire       snow_ena = status[25] & &turbo & ~plus3;
 wire       I,R,G,B;
 wire [7:0] ulap_color;
 
+wire       contend_p3 = page_special ?
+                        ((addr[15:14] == 2'b11) ? (~page_reg_plus3[2] & page_reg_plus3[1]) : |page_reg_plus3[2:1]) :
+                        ((addr[15:14] == 2'b01) | ((addr[15:14] == 2'b11) & page_ram[2]));
+
 ULA ULA(.*, .din(cpu_dout), .page_ram(page_ram[2:0]), .tmx_avail(tmx_avail & ~scorp),
-        .vram_dout(ss_ula_q), .border_color(ss_ula_border));
+        .vram_dout(ss_ula_q), .border_color(ss_ula_border), .nPortWR(ula_nWR));
 
 wire ce_sys = ce_7mp | (mode512 & ce_7mn);
 reg ce_sys1;

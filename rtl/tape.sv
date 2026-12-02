@@ -177,7 +177,7 @@ always @(posedge clk_sys) begin
 		end
 	end
 
-	active <= !play_pause && read_cnt;
+	active <= !play_pause && read_cnt && !(tape_mode == 2'b00 && state == 4 && !blocksz && blk_type);
 	available <= |read_cnt;
 
 	old_ready <= tape_ready;
