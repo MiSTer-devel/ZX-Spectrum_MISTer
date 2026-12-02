@@ -43,6 +43,7 @@ module ULA
 	input         nRD,
 	input         nWR,
 	output        nINT,
+	output        nPortWR,
 
 	// VRAM interfacing
 	output [14:0] vram_addr,
@@ -66,6 +67,8 @@ module ULA
 	input         mZX,
 	input         m128,
 	input         scorp_tim,
+	input         p3_tim,
+	input         contend_p3,
 	input         page_scr,
 	input   [2:0] page_ram,
 	input   [2:0] border_color,
@@ -80,9 +83,15 @@ module ULA
 	output        I,R,G,B
 );
 
+wire int36 = m128 & ~p3_tim;
+
+wire ula_tim = mZX & ~p3_tim & ~scorp_tim;
+
 assign vram_addr = vaddr;
 assign nINT      = ~INT;
-assign port_ff   = tmx_using_ff ? {2'b00, tmx_cfg} : mZX ? ff_data : 8'hFF;
+assign port_ff   = tmx_using_ff ? {2'b00, tmx_cfg} : ula_tim ? ff_bus[31:24] : (mZX & ~p3_tim) ? ff_data : 8'hFF;
+
+assign nPortWR   = addr[0] | nIORQ | ioreqtw3 | nWR;
 
 // Pixel clock
 reg  [8:0] hc = 0;
@@ -191,13 +200,14 @@ always @(posedge clk_sys) begin
 		if( mZX && (vc_next == 248) && (hc_next == (m128 ? 8 : 4))) INT <= 1;
 		if(!mZX && (vc_next == 239) && (hc_next == 326)) INT <= 1;
 
-		if(INT)  INTCnt <= ((m128 && INTCnt == 71) || (~m128 && INTCnt == 63)) ? 7'd0 : (INTCnt + 1'd1);
+		if(INT)  INTCnt <= ((int36 && INTCnt == 71) || (~int36 && INTCnt == 63)) ? 7'd0 : (INTCnt + 1'd1);
 		if(INTCnt == 0) INT <= 0;
 
 		if(hc_next[2:0] == 4) begin
 			SRegister <= VidEN ? bits : 8'd0;
 			hiSRegister <= VidEN ? {bits, attr} : 16'd0;
 			AttrOut <= tmx_hi ? hiattr : VidEN ? attr : {2'b00,border_color,border_color};
+			AttrBrd <= ~tmx_hi & ~VidEN;
 		end else begin
 			SRegister   <= {SRegister[6:0],   1'b0};
 			hiSRegister <= {hiSRegister[14:0],1'b0};
@@ -238,6 +248,8 @@ always @(posedge clk_sys) begin
 		end
 
 		if (hc_next[3:0] == 1) ff_data <= 255;
+
+		ff_bus <= {ff_bus[23:0], ff_data};
 	end
 end
 
@@ -248,6 +260,7 @@ assign hipalette = '{8'b01111000, 8'b01110001, 8'b01101010, 8'b01100011,
 reg        INT    = 0;
 reg  [6:0] INTCnt = 1;
 reg  [7:0] ff_data;
+reg [31:0] ff_bus;
 
 reg  [7:0] SRegister;
 reg [15:0] hiSRegister;
@@ -262,10 +275,31 @@ reg [15:0] hibits;
 reg  [7:0] attr;
 wire [7:0] hiattr  = hipalette[tmx_cfg[5:3]];
 wire       stdpage = tmx_using_ff | ~tmx_ena;
-wire       Pixel = tmx_hi ? hiSRegister[15] : SRegister[7] ^ (AttrOut[7] & FlashCnt[4]);
 
-assign     {I,G,R,B} = Pixel ? {AttrOut[6],AttrOut[2:0]} : {AttrOut[6],AttrOut[5:3]};
-assign     ulap_color = palette[(tmx_hi ? hiSRegister[15] : SRegister[7]) ? {AttrOut[7:6],1'b0,AttrOut[2:0]} : {AttrOut[7:6],1'b1,AttrOut[5:3]}];
+reg        AttrBrd;
+reg  [7:0] dAttr[8];
+reg  [7:0] dSBit, dBrd;
+reg  [2:0] brd_late, brd_p3;
+
+always @(posedge clk_sys) if(ce_7mn) begin
+	dAttr[0] <= AttrOut;
+	for(int i = 1; i < 8; i++) dAttr[i] <= dAttr[i-1];
+	dSBit <= {dSBit[6:0], SRegister[7]};
+	dBrd  <= {dBrd[6:0], AttrBrd};
+	if(hc_next[2:0] == 3'd6) brd_late <= border_color;
+	if(hc_next[2:0] == 3'd4) brd_p3   <= border_color;
+end
+
+wire       late  = ula_tim & ~tmx_hi;
+wire       late3 = p3_tim & ~tmx_hi;
+wire [7:0] AttrE = late  ? (dBrd[1] ? {2'b00, brd_late, brd_late} : dAttr[1]) :
+                   late3 ? (dBrd[7] ? {2'b00, brd_p3,   brd_p3}   : dAttr[7]) : AttrOut;
+wire       SBit  = late ? dSBit[1] : late3 ? dSBit[7] : SRegister[7];
+
+wire       Pixel = tmx_hi ? hiSRegister[15] : SBit ^ (AttrE[7] & FlashCnt[4]);
+
+assign     {I,G,R,B} = Pixel ? {AttrE[6],AttrE[2:0]} : {AttrE[6],AttrE[5:3]};
+assign     ulap_color = palette[(tmx_hi ? hiSRegister[15] : SBit) ? {AttrE[7:6],1'b0,AttrE[2:0]} : {AttrE[7:6],1'b1,AttrE[5:3]}];
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -277,10 +311,20 @@ reg  rfsht23;
 wire ioreq_n      = (addr[0] & ~(ulap_acc & ulap_avail)) | nIORQ;
 wire clkwait_next = hc_next[2] | hc_next[3];
 wire ulaContend   = clkwait_next & ~Border_next & CPUClk & ioreqtw3 & ~scorp_tim;
-wire contendAddr  = ((addr[15:14] == 2'b01) | (m128 & (addr[15:14] == 2'b11) & page_ram[0]));
+wire contendULA   = ((addr[15:14] == 2'b01) | (m128 & (addr[15:14] == 2'b11) & page_ram[0]));
+wire contendAddr  = p3_tim ? contend_p3 : contendULA;
 wire memContend   = ioreq_n & mreqt23 & contendAddr;
 wire ioContend    = ~ioreq_n;
-wire next_clk     = hc_next[0] | (mZX & ulaContend & (memContend | ioContend));
+
+reg  mreq_hi;
+reg  p3hold;
+wire vscr_next    = ~((vc_next[7] & vc_next[6]) | vc_next[8]);
+wire p3wait       = (hc_next[3:1] != 3'd4);
+wire p3win        = vscr_next & (hc_next >= 9'd6) & (hc_next < 9'd262);
+wire p3cont       = vscr_next & (hc_next >= 9'd6) & (hc_next < 9'd264);
+wire p3stall      = p3_tim & CPUClk & ~mreqt23 & mreq_hi & nRFSH & contendAddr & p3wait & (p3win | (p3hold & p3cont));
+
+wire next_clk     = hc_next[0] | (mZX & ~p3_tim & ulaContend & (memContend | ioContend)) | p3stall;
 
 reg  next_clk_r;
 
@@ -288,7 +332,11 @@ assign ce_cpu_sp = ce_7mn & (~CPUClk &  next_clk_r);
 assign ce_cpu_sn = ce_7mn & ( CPUClk & ~next_clk_r);
 
 always @(posedge clk_sys) begin
-	if(ce_7mn) CPUClk <= next_clk;
+	if(ce_7mn) begin
+		CPUClk <= next_clk;
+		p3hold <= p3stall;
+		if(CPUClk & ~next_clk) mreq_hi <= mreqt23;
+	end
 	if(ce_7mp) next_clk_r <= next_clk;
 
 	if(~CPUClk) begin
