@@ -89,7 +89,7 @@ wire ula_tim = mZX & ~p3_tim & ~scorp_tim;
 
 assign vram_addr = vaddr;
 assign nINT      = ~INT;
-assign port_ff   = tmx_using_ff ? {2'b00, tmx_cfg} : ula_tim ? ff_bus[31:24] : (mZX & ~p3_tim) ? ff_data : 8'hFF;
+assign port_ff   = tmx_using_ff ? {2'b00, tmx_cfg} : (mZX & ~p3_tim) ? ff_data : 8'hFF;
 
 assign nPortWR   = addr[0] | nIORQ | ioreqtw3 | nWR;
 
@@ -248,8 +248,6 @@ always @(posedge clk_sys) begin
 		end
 
 		if (hc_next[3:0] == 1) ff_data <= 255;
-
-		ff_bus <= {ff_bus[23:0], ff_data};
 	end
 end
 
@@ -260,7 +258,6 @@ assign hipalette = '{8'b01111000, 8'b01110001, 8'b01101010, 8'b01100011,
 reg        INT    = 0;
 reg  [6:0] INTCnt = 1;
 reg  [7:0] ff_data;
-reg [31:0] ff_bus;
 
 reg  [7:0] SRegister;
 reg [15:0] hiSRegister;
