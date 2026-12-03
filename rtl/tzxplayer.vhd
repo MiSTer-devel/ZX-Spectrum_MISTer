@@ -32,7 +32,8 @@ generic (
 );
 port(
 	clk             : in std_logic;
-	ce              : in std_logic;
+	clk_en          : in std_logic;                     -- the logic steps on it
+	ce              : in std_logic;                     -- tape time, falls on clk_en
 	restart_tape    : in std_logic;
 	restart_block   : in std_logic;                     -- pulse: jump to TZX_NEWBLOCK without re-reading the 10-byte header
 	skip_block      : in std_logic;                     -- level: fast-forward to the next navigation boundary
@@ -119,7 +120,7 @@ begin
 tap_fifo_do <= host_tap_in;
 process(clk)
 begin
-  if rising_edge(clk) then
+  if rising_edge(clk) and clk_en = '1' then
 	if restart_tape = '1' then
 
 		tzx_offset <= (others => '0');

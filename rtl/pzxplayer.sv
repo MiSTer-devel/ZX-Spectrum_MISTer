@@ -4,7 +4,8 @@ module pzxplayer
 )
 (
 	input         clk,
-	input         ce,
+	input         clk_en, // the logic steps on it
+	input         ce,     // tape time, falls on clk_en
 
 	input         restart_tape,
 	input         restart_block,
@@ -73,7 +74,7 @@ wire [15:0] wnow     = {host_tap_in, wrd[15:8]};
 wire  [8:0] pcnt     = {1'b0, p0} + {1'b0, p1};
 wire        nofetch  = (state == ST_PULSE) || (state == ST_BIT) || (state == ST_SEQOUT) || (state == ST_NEXTBIT) || (state == ST_TAIL);
 
-always @(posedge clk) begin
+always @(posedge clk) if(clk_en) begin
 	if(restart_tape) begin
 		state     <= ST_START;
 		pulse_len <= 0;

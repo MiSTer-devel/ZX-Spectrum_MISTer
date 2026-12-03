@@ -158,6 +158,7 @@ reg  ce_tape;
 reg  ce_wd1793;
 reg  ce_u765;
 reg  ce_spi;
+reg  ce_half;
 
 wire ce_cpu_p = cpu_en & cpu_p & ~snap_ay_busy;
 wire ce_cpu_n = cpu_en & cpu_n & ~snap_ay_busy;
@@ -182,6 +183,9 @@ always @(posedge clk_sys) begin
 	ce_cpu_tn <= !((counter & turbo) ^ turbo ^ turbo[4:1]);
 
 	ce_spi    <= vsd_sel | ((status[33] | !counter[1]) & !counter[0]);
+
+	// every 2nd clock; ce_tape always falls on it (turbo[0] is 1)
+	ce_half   <= !counter[0];
 end
 
 wire [4:0] turbo_req;
