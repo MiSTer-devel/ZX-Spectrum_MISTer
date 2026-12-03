@@ -314,12 +314,10 @@ wire memContend   = ioreq_n & mreqt23 & contendAddr;
 wire ioContend    = ~ioreq_n;
 
 reg  mreq_hi;
-reg  p3hold;
 wire vscr_next    = ~((vc_next[7] & vc_next[6]) | vc_next[8]);
 wire p3wait       = (hc_next[3:1] != 3'd4);
-wire p3win        = vscr_next & (hc_next >= 9'd6) & (hc_next < 9'd262);
-wire p3cont       = vscr_next & (hc_next >= 9'd6) & (hc_next < 9'd264);
-wire p3stall      = p3_tim & CPUClk & ~mreqt23 & mreq_hi & nRFSH & contendAddr & p3wait & (p3win | (p3hold & p3cont));
+wire p3win        = vscr_next & (hc_next >= 9'd6) & (hc_next < 9'd264);
+wire p3stall      = p3_tim & CPUClk & ~mreqt23 & mreq_hi & nRFSH & contendAddr & p3wait & p3win;
 
 wire next_clk     = hc_next[0] | (mZX & ~p3_tim & ulaContend & (memContend | ioContend)) | p3stall;
 
@@ -331,7 +329,6 @@ assign ce_cpu_sn = ce_7mn & ( CPUClk & ~next_clk_r);
 always @(posedge clk_sys) begin
 	if(ce_7mn) begin
 		CPUClk <= next_clk;
-		p3hold <= p3stall;
 		if(CPUClk & ~next_clk) mreq_hi <= mreqt23;
 	end
 	if(ce_7mp) next_clk_r <= next_clk;
