@@ -188,9 +188,13 @@ always @(posedge clk_sys) begin
 	ce_half   <= !counter[0];
 end
 
+// No fast tape speed while halted: frame interrupts keep real time, so the tape would run ahead of a HALT delay
+reg cpu_halted;
+always @(posedge clk_sys) if(ce_cpu_p) cpu_halted <= ~nHALT;
+
 wire [4:0] turbo_req;
 always_comb begin
-	casex({tape_active & ~status[6], status[24:22]})
+	casex({tape_active & ~status[6] & ~cpu_halted, status[24:22]})
 		 'b1XXX: turbo_req = 5'b00001;
 		 'b0001: turbo_req = 5'b01111;
 		 'b0010: turbo_req = 5'b00111;
