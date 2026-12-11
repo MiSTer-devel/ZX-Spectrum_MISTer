@@ -114,11 +114,18 @@ localparam CONF_STR = {
 	"P2-;",
 	"P2O[62],Dandanator,Disabled,Enabled;",
 
+	"P4,Input;",
+	"P4-;",
+	"P4O[37:36],Keyboard,Normal,Ghosting,Recreated ZX,Recr+Ghosting;",
+	"P4O[19:17],Joystick,Kempston,Sinclair I,Sinclair II,Sinclair I+II,Cursor;",
+	"P4O[35:34],Mouse,Disabled,Kempston L/R,Kempston R/L;",
+	"P4O[49],Mouse Wheel,Normal,Inverted;",
+	"P4-;",
+	"P4O[72:70],Light Gun,Off,Magnum (MIC),Magnum (AUX),Defender,Gunstick (Kempston),Gunstick (Sinclair I),Gunstick (Sinclair II),Stack Light Rifle;",
+	"D6P4O[73],Gun Aim,Joystick,Mouse;",
+	"D6P4O[74],Gun Crosshair,On,Off;",
+
 	"-;",
-	"O[37:36],Keyboard,Normal,Ghosting,Recreated ZX,Recr+Ghosting;",
-	"O[19:17],Joystick,Kempston,Sinclair I,Sinclair II,Sinclair I+II,Cursor;",
-	"O[35:34],Mouse,Disabled,Kempston L/R,Kempston R/L;",
-	"O[49],Mouse Wheel,Normal,Inverted;",
 	"O[6],Fast Tape Load,On,Off;",
 	"O[1],Tape Sound,On,Off;",
 	"O[24:22],CPU Speed,Original,7MHz,14MHz,28MHz,56MHz;",
@@ -250,12 +257,15 @@ wire [24:0] ps2_mouse;
 wire [15:0] ps2_mouse_ext;
 
 wire [15:0] joy0_hps;
+wire [15:0] joy0_analog;
 wire [15:0] joy1_hps;
-wire [15:0] joy0 = ss_joy_block ? 16'd0 : joy0_hps;
+// Main also turns the aiming stick into directions: drop them
+wire        gun_stick = |status[72:70] & ~status[73];
+wire [15:0] joy0 = ss_joy_block ? 16'd0 : gun_stick ? {joy0_hps[15:4], 4'd0} : joy0_hps;
 wire [15:0] joy1 = ss_joy_block ? 16'd0 : joy1_hps;
 wire  [1:0] buttons;
 wire        forced_scandoubler;
-wire [66:0] status;
+wire [127:0] status;
 
 wire 			sd_rd_plus3;
 wire 			sd_wr_plus3;
@@ -326,13 +336,14 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(3)) hps_io
 
 	.joystick_0(joy0_hps),
 	.joystick_1(joy1_hps),
+	.joystick_l_analog_0(joy0_analog),
 	.buttons(buttons),
 	.forced_scandoubler(forced_scandoubler),
 	.new_vmode(new_vmode),
 	.status(status),
-	.status_menumask({status[55],status[66:64] != 2,|status[66:64],en1080p,|vcrop,~need_apply}),
+	.status_menumask({~|status[72:70],status[55],status[66:64] != 2,|status[66:64],en1080p,|vcrop,~need_apply}),
 	.status_set(speed_set|arch_set|snap_hwset|opt_dan),
-	.status_in({arch_sel[2:0], status[63], status[62] | opt_dan, status[61:25],
+	.status_in({status[127:67], arch_sel[2:0], status[63], status[62] | opt_dan, status[61:25],
 	             speed_set ? speed_req : (arch_set | snap_hwset) ? 3'b000 : status[24:22], status[21:13],
 	             arch_sel[5:3], status[9:0]}),
 
@@ -431,15 +442,16 @@ wire [7:0] cpu_din =
 		~io_rd   ? port_ff                                    :
 		// non-Turbo base model: #1FFD reads return #FF, #7FFD is write-only
 		(scorp & (addr[14:0] == 15'h1FFD)) ? 8'hFF            :
+		(gun_aux & psg_bffd) ? {2'b11, ~gun_trig, gun_light, 4'hF} :
 		fdc_sel  ? fdc_dout                                   :
 		mf3_port ? (&addr[14:13] ? page_reg : page_reg_plus3) :
 		mmc_sel  ? mmc_dout                                   :
-		(kemp_sel | mouse_sel) ? kemp_dout                    :
+		(kemp_sel | mouse_sel | stack_sel) ? kemp_dout        :
 		portBF   ? {page_scr_copy, 7'b1111111}                :
 		gs_sel   ? gs_dout                                    :
-		psg_rd   ? psg_dout                                   :
+		psg_rd   ? (gun_aux ? {2'b11, ~gun_trig, gun_light, 4'hF} : psg_dout) :
 		ulap_sel ? ulap_dout                                  :
-		~addr[0] ? {1'b1, ula_tape_in, 1'b1, kbd_dout}        :
+		~addr[0] ? {1'b1, fe_ear, 1'b1, kbd_dout}             :
 		(scorp & (addr[7:0] == 8'hFF)) ? port_ff               :
 		scorp    ? 8'hFF                                      :
 					  port_ff;
@@ -990,6 +1002,7 @@ wire       tmx_avail = ~status[13] & ~trdos_en;
 wire       snow_ena = status[25] & &turbo & ~plus3;
 wire       I,R,G,B;
 wire [7:0] ulap_color;
+wire [8:0] hcnt, vcnt;
 
 wire       contend_p3 = page_special ?
                         ((addr[15:14] == 2'b11) ? (~page_reg_plus3[2] & page_reg_plus3[1]) : |page_reg_plus3[2:1]) :
@@ -997,6 +1010,60 @@ wire       contend_p3 = page_special ?
 
 ULA ULA(.*, .din(cpu_dout), .page_ram(page_ram[2:0]), .tmx_avail(tmx_avail & ~scorp),
         .vram_dout(ss_ula_q), .border_color(ss_ula_border), .nPortWR(ula_nWR));
+
+//////////////////   LIGHT GUN   ///////////////////
+// 1 Magnum (#FE bit 6), 2 Magnum (AY R14), 3 Defender, 4-6 Gunstick, 7 Stack (#DF)
+wire [2:0] gun = status[72:70];
+wire       gun_trig, gun_shot, gun_light, gun_white, gun_reticle;
+reg        gun_ce;
+always @(posedge clk_sys) gun_ce <= ce_7mn;
+
+lightgun lightgun
+(
+	.clk(clk_sys),
+	.reset(reset),
+	.ce(gun_ce),
+	.hc(hcnt),
+	.vc(vcnt),
+	.hblank(HBlank),
+	.vblank(VBlank),
+	.int_n(nINT),
+	.I(I), .R(R), .G(G), .B(B),
+	.scr_wr(ram_we & vram_we & (ram_addr[15] == vram_addr[14])),
+	.scr_off(ram_addr[13:0]),
+	.scr_data(ram_din),
+	.mouse_aim(status[73]),
+	.ps2_mouse(ps2_mouse),
+	.analog(joy0_analog),
+	.joy_trigger(joy0[4]),
+	.long_light(gun == 7),
+	.stack_early(stack_hn),
+	.late_light(gun == 2),
+	.t128(status[66:64] == 1 || status[66:64] == 4),
+	.long_click(gun == 1),
+	.trigger(gun_trig),
+	.shot(gun_shot),
+	.light(gun_light),
+	.white(gun_white),
+	.reticle(gun_reticle)
+);
+
+// #FE bit 6 is the tape while it can play, else the gun: a toggling signal, or the light while the trigger is held
+wire       fe_ear = (gun == 1 && !tape_act && (!tape_loaded || tape_held)) ? (gun_trig ? gun_light : vcnt[0]) : ula_tape_in;
+
+// the AY register selected on the default chip (Turbosound: #FF selects it)
+reg  [4:0] psg_reg;
+reg        psg_chip1 = 1;
+always @(posedge clk_sys) begin
+	if(reset) psg_chip1 <= 1;
+	else if(psg_we & addr[14]) begin
+		if(&cpu_dout[7:3]) psg_chip1 <= cpu_dout[0];
+		else psg_reg <= {|cpu_dout[7:4], cpu_dout[3:0]};
+	end
+end
+wire       gun_aux = (gun == 2) & psg_chip1 & (psg_reg == 14);
+// the +2A/+3 also reads the AY at #BFFD (The Living Daylights)
+wire       psg_bffd = addr[15] & ~addr[14] & ~addr[1];
 
 wire ce_sys = ce_7mp | (mode512 & ce_7mn);
 reg ce_sys1;
@@ -1029,6 +1096,8 @@ always @(posedge CLK_VIDEO) if (ce_pix) begin
 		'b10: {Gx,Rx,Bx} <= {{2{ulap_color[7:5]}}, ulap_color[7:6], {2{ulap_color[4:2]}}, ulap_color[4:3], {4{ulap_color[1:0]}}};
 		'b11: {Gx,Rx,Bx} <= {3{ulap_color}};
 	endcase
+
+	if(gun_reticle && gun && ~status[74]) {Gx,Rx,Bx} <= (G | (R & B)) ? 24'h000000 : 24'hFFFFFF;
 end
 
 reg [9:0] vcrop;
@@ -1112,7 +1181,19 @@ wire       beta_port = &addr[4:0] & (~addr[7] | &addr[7:5]); // #1F #3F #5F #7F 
 wire       mouse_sel = |status[35:34] & (addr[7:0] == 8'hDF) & mouse_reg_sel;
 wire       kemp_sel  = (addr[5:0] == 6'h1F) & ~mouse_sel & ~(scorp & beta_port & scorp_1ffd[1]);
 reg  [7:0] kemp_dout;
-always @(posedge clk_sys) kemp_dout <= mouse_sel ? mouse_data : {2'b00, joyk};
+// Stack: games read #00DF and wait for #FD (trigger, no light)
+wire       stack_sel = (gun == 7) & (addr[7:0] == 8'hDF);
+reg [15:0] m1_addr;
+reg        stack_hn;
+always @(posedge clk_sys) begin
+	if(m1) m1_addr <= addr;
+	if(io_rd & stack_sel) stack_hn <= (m1_addr == 16'hCFEC);
+end
+always @(posedge clk_sys) kemp_dout <= stack_sel ? {3'b111, ~gun_light, 2'b11, ~gun_trig, 1'b1} :
+                                       mouse_sel ? mouse_data :
+                                       (gun == 3) ? {3'b000, gun_light, ~gun_trig, 3'b000} :
+                                       (gun == 4) ? {2'b00, joyk | {1'b0, gun_trig, 1'b0, gun_shot & gun_white, 2'b00}} :
+                                       {2'b00, joyk};
 
 wire [2:0] jsel  = status[19:17];
 
@@ -1133,7 +1214,13 @@ wire [4:0] joyc2 = {5{jsel[2]}} & {joy0[1] | joy1[1], 4'b0000};
 wire [4:0] joy_kbd = ({5{addr[12]}} | ~(joys1 | joyc1)) & ({5{addr[11]}} | ~(joys2 | joyc2));
 
 reg  [4:0] kbd_dout;
-always @(posedge clk_sys) kbd_dout <= key_data & joy_kbd;
+// Gunstick on Sinclair rows: trigger on the fire key, light on the down key
+wire       gun_lit   = gun_shot & gun_white;
+wire [4:0] gun_keys1 = ~{2'b00, gun_lit, 1'b0, gun_trig};
+wire [4:0] gun_keys2 = ~{gun_trig, 1'b0, gun_lit, 2'b00};
+wire [4:0] gun_kbd   = ({5{addr[12] | (gun != 5)}} | gun_keys1) & ({5{addr[11] | (gun != 6)}} | gun_keys2);
+
+always @(posedge clk_sys) kbd_dout <= key_data & joy_kbd & gun_kbd;
 
 //////////////////   MF128   ///////////////////
 reg         mf128_mem;
@@ -1418,6 +1505,7 @@ wire        tape_turbo;
 wire  [7:0] tape_dout;
 wire        tape_led;
 wire        tape_active;
+wire        tape_held;
 wire        tape_loaded;
 wire        tape_vin;
 
@@ -1435,6 +1523,7 @@ smart_tape tape
 	.audio_out(tape_vin),
 	.led(tape_led),
 	.active(tape_active),
+	.held(tape_held),
 	.available(tape_loaded),
 	.req_hdr((reg_DE == 'h11) & !reg_A),
 

@@ -80,7 +80,11 @@ module ULA
 	output reg    VSync,
 	output reg    HBlank,
 	output reg    VBlank,
-	output        I,R,G,B
+	output        I,R,G,B,
+
+	// beam position, for the light gun
+	output  [8:0] hcnt,
+	output  [8:0] vcnt
 );
 
 wire int36 = m128 & ~p3_tim;
@@ -88,6 +92,8 @@ wire int36 = m128 & ~p3_tim;
 wire ula_tim = mZX & ~p3_tim & ~scorp_tim;
 
 assign vram_addr = vaddr;
+assign hcnt      = hc;
+assign vcnt      = vc;
 assign nINT      = ~INT;
 assign port_ff   = tmx_using_ff ? {2'b00, tmx_cfg} : (mZX & ~p3_tim) ? ff_data : 8'hFF;
 

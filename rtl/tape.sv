@@ -44,6 +44,7 @@ module tape
 	input         next,
 	output reg    active,
 	output reg    available,
+	output reg    held,
 
 	input         tape_ready,
 	input   [1:0] tape_mode, //0 - TAP, 1 - CSW, 2 - TZX, 3 - PZX
@@ -182,6 +183,7 @@ always @(posedge clk_sys) if(ce_half) begin
 
 	active <= !play_pause && read_cnt && !(tape_mode == 2'b00 && state == 4 && !blocksz && blk_type);
 	available <= |read_cnt;
+	held <= play_pause & auto_blk;
 
 	old_ready <= tape_ready;
 	if(tape_ready & ~old_ready) begin
@@ -532,6 +534,7 @@ module smart_tape
 	output        led,
 	output        active,
 	output        available,
+	output        held,
 
 	input         buff_rd_en,
 	output        buff_rd,
