@@ -166,6 +166,11 @@ wire ce_cpu_n = cpu_en & cpu_n & ~snap_ay_busy;
 wire cpu_p = ~&turbo ? ce_cpu_tp : ce_cpu_sp;
 wire cpu_n = ~&turbo ? ce_cpu_tn : ce_cpu_sn;
 
+// Hold the tape while a faster CPU is halted: frame interrupts keep real time, so it would run ahead of a HALT delay
+reg cpu_halted;
+always @(posedge clk_sys) if(ce_cpu_p) cpu_halted <= ~nHALT;
+wire tape_hold = cpu_halted & ~&turbo;
+
 always @(posedge clk_sys) begin
 	reg [5:0] counter = 0;
 
@@ -176,7 +181,7 @@ always @(posedge clk_sys) begin
 
 	// split ce for relaxed fitting
 	ce_cpu_tp <= !(counter & turbo);
-	ce_tape   <= !(counter & turbo) & cpu_en & ~ss_active;
+	ce_tape   <= !(counter & turbo) & cpu_en & ~ss_active & ~tape_hold;
 	ce_wd1793 <= !(counter & turbo) & cpu_en & ~ss_active;
 	ce_u765   <= !(counter & turbo) & cpu_en & ~ss_active;
 
@@ -188,13 +193,9 @@ always @(posedge clk_sys) begin
 	ce_half   <= !counter[0];
 end
 
-// No fast tape speed while halted: frame interrupts keep real time, so the tape would run ahead of a HALT delay
-reg cpu_halted;
-always @(posedge clk_sys) if(ce_cpu_p) cpu_halted <= ~nHALT;
-
 wire [4:0] turbo_req;
 always_comb begin
-	casex({tape_active & ~status[6] & ~cpu_halted, status[24:22]})
+	casex({tape_active & ~status[6], status[24:22]})
 		 'b1XXX: turbo_req = 5'b00001;
 		 'b0001: turbo_req = 5'b01111;
 		 'b0010: turbo_req = 5'b00111;
