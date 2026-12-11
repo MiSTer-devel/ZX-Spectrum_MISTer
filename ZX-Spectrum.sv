@@ -128,6 +128,8 @@ localparam CONF_STR = {
 	"-;",
 	"O[6],Fast Tape Load,On,Off;",
 	"O[1],Tape Sound,On,Off;",
+	"O[80:79],Tape Info,Off,While Loading,Always;",
+	"O[81],Tape Info Position,Border,Picture;",
 	"O[24:22],CPU Speed,Original,7MHz,14MHz,28MHz,56MHz;",
 	"-;",
 	"R[0],Reset & Apply;",
@@ -1089,6 +1091,17 @@ end
 
 reg [7:0] Rx, Gx, Bx;
 reg       hs,vs,hbl,vbl;
+reg [23:0] pix, pix_r;
+wire       ti_on, ti_px;
+reg        ov_on, ov_px, ret_on, ret_dark;
+always @(*) begin
+	casex({ulap_ena & ~ss_active, ulap_mono})
+		'b0X: pix = {G, G, {6{I & G}}, R, R, {6{I & R}}, B, B, {6{I & B}}};
+		'b10: pix = {{2{ulap_color[7:5]}}, ulap_color[7:6], {2{ulap_color[4:2]}}, ulap_color[4:3], {4{ulap_color[1:0]}}};
+		default: pix = {3{ulap_color}};
+	endcase
+end
+
 always @(posedge CLK_VIDEO) if (ce_pix) begin
 	hs <= HSync;
 	if(~hs & HSync) vs <= VSync;
@@ -1096,13 +1109,17 @@ always @(posedge CLK_VIDEO) if (ce_pix) begin
 	hbl <= HBlank;
 	vbl <= VBlank;
 
-	casex({ulap_ena & ~ss_active, ulap_mono})
-		'b0X: {Gx,Rx,Bx} <= {G, G, {6{I & G}}, R, R, {6{I & R}}, B, B, {6{I & B}}};
-		'b10: {Gx,Rx,Bx} <= {{2{ulap_color[7:5]}}, ulap_color[7:6], {2{ulap_color[4:2]}}, ulap_color[4:3], {4{ulap_color[1:0]}}};
-		'b11: {Gx,Rx,Bx} <= {3{ulap_color}};
-	endcase
+	pix_r <= pix;
+	{ov_on, ov_px} <= {ti_on, ti_px};
+	ret_on   <= gun_reticle && gun && ~status[74];
+	ret_dark <= G | (R & B);
+end
 
-	if(gun_reticle && gun && ~status[74]) {Gx,Rx,Bx} <= (G | (R & B)) ? 24'h000000 : 24'hFFFFFF;
+// second stage for timing: the mixer samples the color only at ce_pix
+always @(posedge CLK_VIDEO) begin
+	if(ret_on) {Gx,Rx,Bx} <= ret_dark ? 24'h000000 : 24'hFFFFFF;
+	else if(ov_on) {Gx,Rx,Bx} <= ov_px ? 24'hFFFFFF : {1'b0, pix_r[23:17], 1'b0, pix_r[15:9], 1'b0, pix_r[7:1]};
+	else {Gx,Rx,Bx} <= pix_r;
 end
 
 reg [9:0] vcrop;
@@ -1514,6 +1531,13 @@ wire        tape_held;
 wire        tape_loaded;
 wire        tape_vin;
 
+wire        ti_ready, ti_blk, ti_len_we, ti_dat_we, ti_txt_clr, ti_txt_we;
+wire  [1:0] ti_fmt;
+wire  [7:0] ti_byte;
+wire [24:0] ti_pos, ti_size, ti_left;
+wire [23:0] ti_len;
+wire  [6:0] ti_nav;
+
 smart_tape tape
 (
 	.*,
@@ -1546,7 +1570,63 @@ smart_tape tape
 	.reg_b(cpu_reg[95:88]),
 	.rom_en(active_48_rom & ~ss_active),
 	.dout_en(tape_dout_en),
-	.dout(tape_dout)
+	.dout(tape_dout),
+
+	.info_ready(ti_ready),
+	.info_fmt(ti_fmt),
+	.i_blk(ti_blk),
+	.i_pos(ti_pos),
+	.i_len_we(ti_len_we),
+	.i_len(ti_len),
+	.i_dat_we(ti_dat_we),
+	.i_txt_clr(ti_txt_clr),
+	.i_txt_we(ti_txt_we),
+	.i_byte(ti_byte),
+	.i_size(ti_size),
+	.i_left(ti_left),
+	.i_nav(ti_nav)
+);
+
+tape_info tape_info
+(
+	.clk_sys(clk_sys),
+	.dl(ioctl_download & (ioctl_index[4:0] == 2)),
+	.dl_fmt(ioctl_index[7:6]),
+	.dl_wr(ioctl_wr),
+	.dl_addr(ioctl_addr),
+	.dl_data(ioctl_dout),
+
+	.ready(ti_ready),
+	.fmt(ti_fmt),
+	.ce(ce_tape),
+	.playing(tape_active),
+	.turbo(tape_turbo),
+	.key_prev(Fn[2] & !mod),
+	.key_next(Fn[3] & !mod),
+	.size(ti_size),
+	.left(ti_left),
+	.nav_idx(ti_nav),
+
+	.i_blk(ti_blk),
+	.i_pos(ti_pos),
+	.i_len_we(ti_len_we),
+	.i_len(ti_len),
+	.i_dat_we(ti_dat_we),
+	.i_txt_clr(ti_txt_clr),
+	.i_txt_we(ti_txt_we),
+	.i_byte(ti_byte),
+
+	.mode((|status[80:79] & ~ss_active) ? status[80:79] - 1'd1 : 2'd2),
+	.pos(status[81]),
+	.vc_sys(vcnt),
+
+	.clk_vid(CLK_VIDEO),
+	.ce_pix(ce_pix),
+	.hc(hcnt),
+	.vc(vcnt),
+	.hdly(p3_tim ? 4'd8 : (mZX & ~scorp_tim) ? 4'd2 : 4'd0),
+	.ov_on(ti_on),
+	.ov_px(ti_px)
 );
 
 reg tape_act = 0;

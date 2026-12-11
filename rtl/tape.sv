@@ -58,10 +58,30 @@ module tape
 	input         rd_en,
 	output        rd,
 	output [24:0] addr,
-	input   [7:0] din
+	input   [7:0] din,
+
+	// for tape_info
+	output        i_blk,
+	output [24:0] i_pos,
+	output        i_len_we,
+	output [23:0] i_len,
+	output        i_dat_we,
+	output        i_txt_clr,
+	output        i_txt_we,
+	output  [7:0] i_byte,
+	output [24:0] i_size,
+	output [24:0] i_left,
+	output  [6:0] i_nav
 );
 
 localparam  CLOCK = 32'd3500000;
+
+wire        z_blk, z_len_we, z_dat_we, z_txt_clr, z_txt_we;
+wire  [7:0] z_byte;
+wire [23:0] z_len;
+wire        x_blk, x_len_we, x_dat_we, x_txt_clr, x_txt_we;
+wire  [7:0] x_byte;
+wire [23:0] x_len;
 
 tzxplayer #(.TZX_MS(CLOCK/1000)) tzxplayer
 (
@@ -80,7 +100,14 @@ tzxplayer #(.TZX_MS(CLOCK/1000)) tzxplayer
 	.new_block(tzx_new_block),
 	.host_tap_in(din_r),
 	.cass_read(tzx_audio),
-	.cass_motor(!play_pause && tape_mode == 2'b10)
+	.cass_motor(!play_pause && tape_mode == 2'b10),
+	.info_blk(z_blk),
+	.info_len_we(z_len_we),
+	.info_len(z_len),
+	.info_dat_we(z_dat_we),
+	.info_txt_clr(z_txt_clr),
+	.info_txt_we(z_txt_we),
+	.info_byte(z_byte)
 );
 
 pzxplayer #(.PZX_MS(CLOCK/1000)) pzxplayer
@@ -98,7 +125,14 @@ pzxplayer #(.PZX_MS(CLOCK/1000)) pzxplayer
 	.new_block(pzx_new_block),
 	.host_tap_in(din_r),
 	.cass_read(pzx_audio),
-	.cass_motor(!play_pause && tape_mode == 2'b11)
+	.cass_motor(!play_pause && tape_mode == 2'b11),
+	.info_blk(x_blk),
+	.info_len_we(x_len_we),
+	.info_len(x_len),
+	.info_dat_we(x_dat_we),
+	.info_txt_clr(x_txt_clr),
+	.info_txt_we(x_txt_we),
+	.info_byte(x_byte)
 );
 
 assign rd   = rd_req & rd_en;
@@ -127,6 +161,25 @@ wire        pzx_stop;
 wire        pzx_stop48k;
 wire        pzx_new_block;
 
+reg         t_blk, t_len_we, t_dat_we;
+reg  [24:0] t_pos;
+reg  [15:0] t_len;
+reg   [7:0] t_byte;
+reg   [6:0] blk_num;
+
+wire        pzx_on = tape_mode == 2'b11, tzx_on = tape_mode == 2'b10, tap_on = tape_mode == 2'b00;
+// the players run on ce_half: one clock per strobe
+assign i_blk     = ce_half & ((tap_on & t_blk) | (tzx_on & z_blk) | (pzx_on & x_blk));
+assign i_pos     = t_pos;
+assign i_len_we  = ce_half & ((tap_on & t_len_we) | (tzx_on & z_len_we) | (pzx_on & x_len_we));
+assign i_len     = tap_on ? {8'd0, t_len} : pzx_on ? x_len : z_len;
+assign i_dat_we  = ce_half & ((tap_on & t_dat_we) | (tzx_on & z_dat_we) | (pzx_on & x_dat_we));
+assign i_txt_clr = ce_half & ((tzx_on & z_txt_clr) | (pzx_on & x_txt_clr));
+assign i_txt_we  = ce_half & ((tzx_on & z_txt_we) | (pzx_on & x_txt_we));
+assign i_byte    = tap_on ? t_byte : pzx_on ? x_byte : z_byte;
+assign i_size    = size;
+assign i_left    = read_cnt;
+assign i_nav     = blk_num;
 // TAP pulse length less the time since the last edge (at least one tick)
 function [12:0] tap_due(input [12:0] len, input [12:0] lag);
 	tap_due = ({1'b0, len} > {1'b0, lag} + 14'd1) ? len - lag - 1'd1 : 13'd1;
@@ -138,16 +191,28 @@ wire        plr_stop      = tape_mode[0] ? pzx_stop      : tzx_stop;
 wire        plr_stop48k   = tape_mode[0] ? pzx_stop48k   : tzx_stop48k;
 wire        plr_new_block = tape_mode[0] ? pzx_new_block : tzx_new_block;
 
-always @(posedge clk_sys) if(ce_half) begin
-	reg old_pause, old_prev, old_next, old_ready, old_rden;
+// bytes left at the start of each block; one read and one write port so it fits in MLAB
+(* ramstyle = "MLAB, no_rw_check" *) reg [24:0] blk_list[128];
+reg         blk_pending;
+reg   [7:0] state;
+reg         old_ready;
+wire  [6:0] blk_prev = blk_num - 1'd1;
+wire  [6:0] blk_ra   = !tape_mode[1] ? ((state > 3 || !blk_num) ? blk_num : blk_prev) :
+                       blk_pending   ? ((blk_num >= 1) ? blk_num  : 7'd1) :
+                                       ((blk_num >= 2) ? blk_prev : 7'd1);
+wire [24:0] blk_rd   = (tape_ready & ~old_ready) ? 25'd0 : blk_list[blk_ra];  // not written yet on the load cycle
 
-	reg [24:0] blk_list[128];
+always @(posedge clk_sys) if(ce_half) begin
+	reg old_pause, old_prev, old_next, old_rden;
+
+	reg        blk_we;
+	reg  [6:0] blk_wa;
+	reg [24:0] blk_wd;
 	reg [15:0] blocksz;
 	reg  [5:0] hdrsz;
 	reg [15:0] pilot;
 	reg [12:0] tick;
 	reg [12:0] tlag;
-	reg  [7:0] state;
 	reg [31:0] bitcnt;
 	reg [31:0] timeout;
 	reg [15:0] freq;
@@ -159,13 +224,16 @@ always @(posedge clk_sys) if(ce_half) begin
 	reg        skip;
 	reg        turboskip;
 	reg        auto_blk;
-	reg  [6:0] blk_num;
-	reg        blk_pending;
 	reg        old_stdload;
 	reg        old_read_done;
 	reg [24:0] tzx_loop_addr;
 
+	blk_we = 0;
+	blk_wa = blk_num + 1'd1;
+	blk_wd = read_cnt;
+
 	old_rden <= rd_en;
+	t_blk <= 0; t_len_we <= 0; t_dat_we <= 0;
 
 	if(~rd_en) begin
 		if(rd_req) begin
@@ -190,18 +258,14 @@ always @(posedge clk_sys) if(ce_half) begin
 		read_cnt <= tape_size;
 		addr <= 0;
 		size <= tape_size;
-		blk_list[0] <= tape_size;
 		if((tape_mode == 2'b01) && tape_size) begin
 			// CSW
 			hdrsz <= 32;
 			read_done <= 0;
 		end
-		if(tape_mode == 2'b10 && tape_size > 25'd10) begin
-			blk_list[1] <= tape_size - 25'd10;
-		end
-		if(tape_mode == 2'b11) begin
-			blk_list[1] <= tape_size;
-		end
+		blk_we = 1;
+		blk_wa = tape_mode[1];
+		blk_wd = (tape_mode != 2'b10) ? tape_size : (tape_size > 25'd10) ? tape_size - 25'd10 : 25'd0;
 	end
 
 	// supply TZX/PZX data
@@ -227,26 +291,17 @@ always @(posedge clk_sys) if(ce_half) begin
 			blk_pending <= 0;
 			if(blk_num != 7'd127) begin
 				blk_num <= blk_num + 1'b1;
-				blk_list[blk_num + 1'b1] <= read_cnt + (tape_mode[0] ? 25'd8 : 25'd1);
+				blk_we = 1;
+				blk_wd = read_cnt + (tape_mode[0] ? 25'd8 : 25'd1);
 			end
 		end
 
 		old_prev <= prev;
 		if(prev & ~old_prev) begin
 			play_pause <= 0;
-			if(blk_pending & (blk_num >= 1)) begin
-				addr     <= size - blk_list[blk_num];
-				read_cnt <= blk_list[blk_num];
-				blk_num  <= blk_num - 1'b1;
-			end else if(~blk_pending & (blk_num >= 2)) begin
-				addr     <= size - blk_list[blk_num - 1'b1];
-				read_cnt <= blk_list[blk_num - 1'b1];
-				blk_num  <= blk_num - 2'd2;
-			end else begin
-				addr     <= size - blk_list[1];
-				read_cnt <= blk_list[1];
-				blk_num  <= 0;
-			end
+			addr     <= size - blk_rd;
+			read_cnt <= blk_rd;
+			blk_num  <= blk_ra - 1'd1;
 			blk_pending <= 1;
 			tzx_restart_block <= 1;
 			tzx_skip_block    <= 0;  // cancel any pending F3 skip on direction change
@@ -277,7 +332,6 @@ always @(posedge clk_sys) if(ce_half) begin
 		skip     <= 0;
 		turboskip <= 0;
 		auto_blk <= 0;
-		blk_list <= '{default:0};
 		blk_num  <= 0;
 		blk_pending <= 0;
 		rd_req   <= 0;
@@ -299,7 +353,7 @@ always @(posedge clk_sys) if(ce_half) begin
 			if(hdrsz && read_done) begin
 				read_done <= 0;
 				if(hdrsz == 2) blocksz[7:0] <= din_r;
-					else blocksz[15:8] <= din_r;
+					else begin blocksz[15:8] <= din_r; t_len <= {din_r, blocksz[7:0]}; t_len_we <= 1; end
 				hdrsz <= hdrsz - 1'b1;
 				read_cnt <= read_cnt - 1'b1;
 				addr <= addr + 1'b1;
@@ -317,6 +371,7 @@ always @(posedge clk_sys) if(ce_half) begin
 					if(~&tlag) tlag <= tlag + 1'd1;
 					case(state)
 						0: begin  //new block
+								t_blk <= 1; t_pos <= addr;
 								tlag  <= 0;
 								hdrsz <= 2;
 								read_done <= 0;
@@ -363,6 +418,7 @@ always @(posedge clk_sys) if(ce_half) begin
 									if(read_done) begin
 										read_done <= 0;
 										data <= din_r;
+										t_byte <= din_r; t_dat_we <= 1;
 										read_cnt <= read_cnt - 1'b1;
 										addr <= addr + 1'b1;
 										bitcnt <= 8;
@@ -379,7 +435,7 @@ always @(posedge clk_sys) if(ce_half) begin
 									if(!read_cnt || !timeout) begin
 										if(blk_type && read_cnt) begin
 											blk_num <= blk_num + 1'b1;
-											blk_list[blk_num + 1'b1] <= read_cnt;
+											blk_we = 1;
 											play_pause <= ~skip;
 											auto_blk <= 0;
 											skip <= 0;
@@ -434,14 +490,9 @@ always @(posedge clk_sys) if(ce_half) begin
 			if(prev & ~old_prev & ~turbo) begin 
 				play_pause <= 0;
 				auto_blk   <= 0;
-				if((state>3) || !blk_num) begin
-					read_cnt <= blk_list[blk_num];
-					addr <= size - blk_list[blk_num];
-				end else begin
-					blk_num  <= blk_num - 1'b1;
-					read_cnt <= blk_list[blk_num - 1'b1];
-					addr <= size - blk_list[blk_num - 1'b1];
-				end
+				read_cnt <= blk_rd;
+				addr     <= size - blk_rd;
+				blk_num  <= blk_ra;
 				state <= 0;
 				tick <= 0;
 			end
@@ -512,6 +563,8 @@ always @(posedge clk_sys) if(ce_half) begin
 
 		endcase
 	end
+
+	if(blk_we) blk_list[blk_wa] <= blk_wd;
 end
 
 endmodule
@@ -554,7 +607,21 @@ module smart_tape
 	input   [7:0] reg_b,
 	input         rom_en,
 	output        dout_en,
-	output  [7:0] dout
+	output  [7:0] dout,
+
+	output        info_ready,
+	output  [1:0] info_fmt,
+	output        i_blk,
+	output [24:0] i_pos,
+	output        i_len_we,
+	output [23:0] i_len,
+	output        i_dat_we,
+	output        i_txt_clr,
+	output        i_txt_we,
+	output  [7:0] i_byte,
+	output [24:0] i_size,
+	output [24:0] i_left,
+	output  [6:0] i_nav
 );
 
 assign dout_en = tape_ld1 | tape_ld2;
@@ -573,6 +640,9 @@ reg  byte_wait;
 reg  stdload;
 reg  stdhdr;
 reg  tape_ready;
+
+assign info_ready = tape_ready;
+assign info_fmt   = tape_mode_reg;
 
 tape tape
 (
