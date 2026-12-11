@@ -31,6 +31,8 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/ula.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/lightgun.sv
 set_global_assignment -name VERILOG_FILE rtl/dpram.v
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/tape.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/tape_info.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/tape_info_rom.sv
 set_global_assignment -name VHDL_FILE rtl/tzxplayer.vhd
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/pzxplayer.sv
 set_global_assignment -name VERILOG_FILE rtl/mouse.v

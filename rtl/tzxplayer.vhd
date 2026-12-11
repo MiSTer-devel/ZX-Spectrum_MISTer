@@ -48,7 +48,16 @@ port(
 	stop48k         : out std_logic;                    -- tape should be stopped in 48k mode
 
 	cass_read  : buffer std_logic;   -- tape read signal
-	cass_motor : in  std_logic    -- 1 = tape motor is powered
+	cass_motor : in  std_logic;   -- 1 = tape motor is powered
+
+	-- for tape_info
+	info_blk     : out std_logic;
+	info_len_we  : out std_logic;
+	info_len     : out std_logic_vector(23 downto 0);
+	info_dat_we  : out std_logic;
+	info_txt_clr : out std_logic;
+	info_txt_we  : out std_logic;
+	info_byte    : out std_logic_vector(7 downto 0)
 );
 end tzxplayer;
 
@@ -182,6 +191,11 @@ begin
 		stop       <= '0';
 		stop48k    <= '0';
 		new_block  <= '0';
+		info_blk     <= '0';
+		info_len_we  <= '0';
+		info_dat_we  <= '0';
+		info_txt_clr <= '0';
+		info_txt_we  <= '0';
 
 		if playing = '1' and pulse_len = 0 and tzx_req = tzx_ack and restart_block = '0' then
 
@@ -204,6 +218,10 @@ begin
 					tap_fifo_do = x"14" or tap_fifo_do = x"15"
 				) then
 					new_block <= '1';
+				end if;
+				if tap_fifo_do = x"10" or tap_fifo_do = x"11" or tap_fifo_do = x"12" or tap_fifo_do = x"13" or
+					tap_fifo_do = x"14" or tap_fifo_do = x"15" or tap_fifo_do = x"20" or tap_fifo_do = x"2A" then
+					info_blk <= '1';
 				end if;
 				case tap_fifo_do is
 					when x"10" => tzx_state <= TZX_NORMAL;
@@ -320,6 +338,8 @@ begin
 
 			when TZX_TEXT =>
 				tzx_offset <= tzx_offset + 1;
+				info_byte <= tap_fifo_do;
+				if tzx_offset = x"00" then info_txt_clr <= '1'; else info_txt_we <= '1'; end if;
 				if    tzx_offset = x"00" then data_len( 7 downto  0) <= tap_fifo_do;
 				elsif tzx_offset = data_len(7 downto 0) then
 						tzx_state <= TZX_NEWBLOCK;
@@ -424,6 +444,8 @@ begin
 					tzx_req <= tzx_ack; -- don't request new byte
 					data_len(15 downto  8) <= tap_fifo_do;
 					data_len(23 downto 16) <= (others => '0');
+					info_len_we <= '1';
+					info_len <= x"00" & tap_fifo_do & data_len(7 downto 0);
 					pilot_l <= conv_std_logic_vector(NORMAL_PILOT_LEN, 16);
 					sync1_l <= conv_std_logic_vector(NORMAL_SYNC1_LEN, 16);
 					sync2_l <= conv_std_logic_vector(NORMAL_SYNC2_LEN, 16);
@@ -456,6 +478,8 @@ begin
 				elsif tzx_offset = x"11" then
 					tzx_req <= tzx_ack; -- don't request new byte
 					data_len (23 downto 16) <= tap_fifo_do;
+					info_len_we <= '1';
+					info_len <= tap_fifo_do & data_len(15 downto 0);
 					tzx_state <= TZX_PLAY_TONE;
 				end if;
 
@@ -483,11 +507,17 @@ begin
 
 			when TZX_PLAY_TAPBLOCK =>
 				bit_cnt <= "111";
+				info_len_we <= '1';             -- ID 14 blocks come here without a pilot
+				info_len <= data_len;
 				tzx_state <= TZX_PLAY_TAPBLOCK2;
 
 			when TZX_PLAY_TAPBLOCK2 =>
 				tzx_req <= tzx_ack; -- don't request new byte
 				bit_cnt <= bit_cnt - 1;
+				if bit_cnt = "111" then
+					info_dat_we <= '1';
+					info_byte <= tap_fifo_do;
+				end if;
 				if bit_cnt = "000" or (data_len = 1 and ((bit_cnt = (8 - last_byte_bits)) or (last_byte_bits = 0))) then
 					data_len <= data_len - 1;
 					tzx_state <= TZX_PLAY_TAPBLOCK3;
@@ -550,6 +580,8 @@ begin
 					tzx_req   <= tzx_ack;
 				else
 					data_len <= data_len - 1;
+					info_dat_we <= '1';
+					info_byte <= tap_fifo_do;
 				end if;
 
 			when others => null;
