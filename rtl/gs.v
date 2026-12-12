@@ -90,7 +90,16 @@ module gs #(parameter ROMFILE="gs105b.mif", CLK_RATE = 56000000)
    output [14:0] OUTR
 );
 
+reg bit7;
+reg bit0;
+reg [5:0] port_00;
+reg [7:0] port_03;
+reg signed [6:0] port_06, port_07, port_08, port_09;
+reg signed [7:0] ch_a, ch_b, ch_c, ch_d;
+
+
 // port #xxBB : #xxB3
+
 assign DO = A ? {bit7, 6'b111111, bit0} : port_03;
 
 // CPU
@@ -120,14 +129,37 @@ T80pa cpu
 	.DI(cpu_di_bus)
 );
 
+wire [5:0] page_addr = cpu_a_bus[15] ? port_00 : cpu_a_bus[14];
+wire       mem_wr = ~cpu_wr_n & ~cpu_mreq_n & |page_addr;
+wire       mem_rd = ~cpu_rd_n & ~cpu_mreq_n;
+wire [7:0] mem_do;
+
+assign MEM_ADDR = {page_addr, &cpu_a_bus[15:14], cpu_a_bus[13:0]};
+assign MEM_RD   = mem_rd && |page_addr[5:1];
+assign MEM_WR   = mem_wr && |page_addr[5:1];
+assign MEM_DI   = cpu_do_bus;
+
+dpram #(.ADDRWIDTH(16), .MEM_INIT_FILE(ROMFILE)) mem
+(
+	.clock(CLK),
+	.address_a(MEM_ADDR[15:0]),
+	.wren_a(mem_wr && !page_addr[5:1]),
+	.data_a(cpu_do_bus),
+	.q_a(mem_do)
+);
+
 reg ce_37480;
 reg [31:0] sum = 0;
 always @(posedge CLK) begin
-	ce_37480 = 0;
-	sum = sum + 37480;
-	if(sum >= CLK_RATE) begin
-		sum = sum - CLK_RATE;
-		ce_37480 = 1;
+	if (RESET) begin
+		sum <= 32'd0;
+		ce_37480 <= 1'b0;
+	end else if (sum >= CLK_RATE - 32'd37480) begin
+		sum <= sum - (CLK_RATE - 32'd37480);
+		ce_37480 <= 1'b1;
+	end else begin
+		sum <= sum + 32'd37480;
+		ce_37480 <= 1'b0;
 	end
 end
 
@@ -137,8 +169,6 @@ always @(posedge CLK) begin
 	if (~cpu_iorq_n & ~cpu_m1_n) int_n <= 1;
 end
 
-reg bit7;
-reg bit0;
 always @(posedge CLK) begin
 	if (~cpu_iorq_n & cpu_m1_n) begin
 		case(cpu_a_bus[3:0])
@@ -170,10 +200,6 @@ always @(posedge CLK) begin
 	end
 end
 
-reg [5:0] port_00;
-reg [7:0] port_03;
-reg signed [6:0] port_06, port_07, port_08, port_09;
-reg signed [7:0] ch_a, ch_b, ch_c, ch_d;
 
 always @(posedge CLK) begin
 	if (RESET) begin
@@ -210,26 +236,6 @@ assign cpu_di_bus =
 	(~cpu_iorq_n && ~cpu_rd_n && cpu_a_bus[3:0] == 2) ? port_B3 : 
 	(~cpu_iorq_n && ~cpu_rd_n && cpu_a_bus[3:0] == 4) ? {bit7, 6'b111111, bit0} : 
 	8'hFF;
-
-wire mem_wr = ~cpu_wr_n & ~cpu_mreq_n & |page_addr;
-wire mem_rd = ~cpu_rd_n & ~cpu_mreq_n;
-
-wire [5:0] page_addr = cpu_a_bus[15] ? port_00 : cpu_a_bus[14];
-
-assign MEM_ADDR = {page_addr, &cpu_a_bus[15:14], cpu_a_bus[13:0]};
-assign MEM_RD   = mem_rd && |page_addr[5:1];
-assign MEM_WR   = mem_wr && |page_addr[5:1];
-assign MEM_DI   = cpu_do_bus;
-
-wire [7:0] mem_do;
-dpram #(.ADDRWIDTH(16), .MEM_INIT_FILE(ROMFILE)) mem
-(
-	.clock(CLK),
-	.address_a(MEM_ADDR[15:0]),
-	.wren_a(mem_wr && !page_addr[5:1]),
-	.data_a(cpu_do_bus),
-	.q_a(mem_do)
-);
 
 reg signed [14:0] out_a,out_b,out_c,out_d;
 always @(posedge CLK) begin

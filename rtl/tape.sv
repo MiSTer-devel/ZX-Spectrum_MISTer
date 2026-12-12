@@ -119,13 +119,14 @@ pzxplayer #(.PZX_MS(CLOCK/1000)) pzxplayer
 	.cass_motor(!play_pause && tape_mode == 2'b11)
 );
 
+reg   [7:0] data;
+reg         rd_req;
+
 assign rd   = rd_req & rd_en;
 assign dout = data;
 
 reg  [24:0] read_cnt;
 reg         read_done;
-reg   [7:0] data;
-reg         rd_req;
 reg  [24:0] size;
 
 // TAP pulse length less the time since the last edge (at least one tick)
@@ -558,14 +559,16 @@ module smart_tape
 	output  [7:0] dout
 );
 
+wire tape_ld1 = ((addr >= 'h5CA) & (addr < 'h5D8) & rom_en & turbo);
+wire tape_ld2 = ((addr >= 'h56C) & (addr < 'h58F) & rom_en & turbo);
+reg [24:0] act_cnt;
+reg  [7:0] tape_stub[14] = '{'h18, 'hFE, 'h2E, 'hFF, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+
 assign dout_en = tape_ld1 | tape_ld2;
 assign dout    = tape_ld2 ? 8'h0 : tape_stub[addr - 16'h5CA];
 assign led     = act_cnt[24] ? act_cnt[23:16] > act_cnt[7:0] : act_cnt[23:16] <= act_cnt[7:0];
 
-reg [24:0] act_cnt;
 always @(posedge clk_sys) if(active || ~(available ^ act_cnt[24]) || act_cnt[23:0]) act_cnt <= act_cnt + 1'd1;
-
-reg  [7:0] tape_stub[14] = '{'h18, 'hFE, 'h2E, 'hFF, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 wire [7:0] tape_dout;
 reg  [1:0] tape_mode_reg;
 
@@ -587,9 +590,6 @@ tape tape
 	.rd_en(buff_rd_en),
 	.rd(buff_rd)
 );
-
-wire tape_ld1 = ((addr >= 'h5CA) & (addr < 'h5D8) & rom_en & turbo);
-wire tape_ld2 = ((addr >= 'h56C) & (addr < 'h58F) & rom_en & turbo);
 
 reg  [8:0] ld_gap = '1;
 reg  [7:0] ld_b;
