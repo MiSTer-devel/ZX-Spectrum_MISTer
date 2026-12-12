@@ -34,7 +34,7 @@ module snap_loader #(parameter ARCH_ZX48, ARCH_ZX128, ARCH_ZX3, ARCH_P128, ARCH_
 	output [211:0] REG,
 	output         REGSet,
 
-	output  [24:0] addr,
+	output reg [24:0] addr,
 	output   [7:0] dout,
 	output         wr,
 
