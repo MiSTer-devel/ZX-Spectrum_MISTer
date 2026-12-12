@@ -890,7 +890,7 @@ module wd1793_dpram #(parameter DATAWIDTH=8, ADDRWIDTH=11)
 	output reg [DATAWIDTH-1:0] q_b
 );
 
-logic [DATAWIDTH-1:0] ram[0:(1<<ADDRWIDTH)-1];
+(* ramstyle = "M20K, no_rw_check" *) logic [DATAWIDTH-1:0] ram[0:(1<<ADDRWIDTH)-1];
 
 always_ff@(posedge clock) begin
 	if(wren_a) begin
