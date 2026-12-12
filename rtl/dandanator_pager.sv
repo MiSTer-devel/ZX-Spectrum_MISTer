@@ -43,10 +43,9 @@ reg restart_page_set = 1'b0;
 reg [7:0] nmi_count = 8'd0;
 reg [11:0] nmi_timer = 'd0;
 reg [1:0] index;
+reg pulse_last = 1'b0;
 
 always @(posedge clk) begin
-    reg pulse_last = 1'b0;
-    
     pulse_last <= pulse;
     if (~&timer) timer <= timer + 1'b1;
     

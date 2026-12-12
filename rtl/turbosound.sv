@@ -84,11 +84,10 @@ reg stat_sel  = 1;
 reg fm_ena    = 0;
 reg ym_wr     = 0;
 reg [7:0] ym_di;
+reg old_BDIR = 0;
+reg ym_acc = 0;
 
 always_ff @(posedge CLK or posedge RESET_s) begin
-    reg old_BDIR = 0;
-    reg ym_acc = 0;
-
     if (RESET_s) begin
         ay_select <= 1;
         stat_sel  <= 1;

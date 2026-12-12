@@ -121,9 +121,8 @@ T80pa cpu
 );
 
 reg ce_37480;
+reg [31:0] sum = 0;
 always @(posedge CLK) begin
-	reg [31:0] sum = 0;
-	
 	ce_37480 = 0;
 	sum = sum + 37480;
 	if(sum >= CLK_RATE) begin

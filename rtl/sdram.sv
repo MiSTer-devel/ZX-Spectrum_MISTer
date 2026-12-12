@@ -96,6 +96,9 @@ typedef enum
 	STATE_IDLE_4, STATE_IDLE_5, STATE_IDLE_6, STATE_IDLE_7
 } state_t;
 
+reg save_we = 1;
+state_t state = STATE_STARTUP;
+
 always @(posedge clk) begin
 	reg old_we, old_rd;
 	reg [CAS_LATENCY:0] data_ready_delay;
@@ -103,9 +106,6 @@ always @(posedge clk) begin
 	reg  [7:0] new_data;
 	reg        new_we;
 	reg        new_rd;
-	reg        save_we = 1;
-
-	state_t state = STATE_STARTUP;
 
 	SDRAM_DQ <= 16'bZ;
 	command  <= CMD_NOP;
