@@ -64,6 +64,7 @@ wire        psg_rd;
 wire  [2:0] gun;
 wire        gun_trig, gun_shot, gun_light, gun_white, gun_reticle;
 wire        fe_ear, gun_aux, psg_bffd, stack_sel;
+reg         stack_hn;
 reg         arch_set = 0;
 wire        gs_sel;
 wire [20:0] gs_mem_addr;
@@ -1216,7 +1217,6 @@ reg  [7:0] kemp_dout;
 // Stack: games read #00DF and wait for #FD (trigger, no light)
 assign stack_sel = (gun == 7) & (addr[7:0] == 8'hDF);
 reg [15:0] m1_addr;
-reg        stack_hn;
 always @(posedge clk_sys) begin
 	if(m1) m1_addr <= addr;
 	if(io_rd & stack_sel) stack_hn <= (m1_addr == 16'hCFEC);
