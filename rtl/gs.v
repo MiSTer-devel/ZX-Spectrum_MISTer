@@ -102,6 +102,7 @@ wire        cpu_rd_n;
 wire        cpu_wr_n;
 wire [15:0] cpu_a_bus;
 wire  [7:0] cpu_do_bus;
+wire  [7:0] cpu_di_bus;
 
 T80pa cpu
 (
@@ -203,7 +204,7 @@ always @(posedge CLK) begin
 	end
 end
 
-wire [7:0] cpu_di_bus =
+assign cpu_di_bus =
 	(~cpu_mreq_n && ~cpu_rd_n && !page_addr[5:1])     ? mem_do  :
 	(~cpu_mreq_n && ~cpu_rd_n)                        ? MEM_DO  : 
 	(~cpu_iorq_n && ~cpu_rd_n && cpu_a_bus[3:0] == 1) ? port_BB : 

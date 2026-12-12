@@ -57,11 +57,29 @@ module tape
 
 	input         rd_en,
 	output        rd,
-	output [24:0] addr,
+	output reg [24:0] addr,
 	input   [7:0] din
 );
 
 localparam  CLOCK = 32'd3500000;
+
+reg         play_pause;
+reg   [7:0] din_r;
+wire        tzx_audio;
+wire        tzx_req;
+reg         tzx_ack;
+wire        tzx_loop_start;
+wire        tzx_loop_next;
+wire        tzx_stop;
+wire        tzx_stop48k;
+wire        tzx_new_block;
+reg         tzx_restart_block;
+reg         tzx_skip_block;
+wire        pzx_audio;
+wire        pzx_req;
+wire        pzx_stop;
+wire        pzx_stop48k;
+wire        pzx_new_block;
 
 tzxplayer #(.TZX_MS(CLOCK/1000)) tzxplayer
 (
@@ -109,23 +127,6 @@ reg         read_done;
 reg   [7:0] data;
 reg         rd_req;
 reg  [24:0] size;
-reg         play_pause;
-reg  [7:0]  din_r;
-wire        tzx_audio;
-wire        tzx_req;
-reg         tzx_ack;
-wire        tzx_loop_start;
-wire        tzx_loop_next;
-wire        tzx_stop;
-wire        tzx_stop48k;
-wire        tzx_new_block;
-reg         tzx_restart_block;
-reg         tzx_skip_block;
-wire        pzx_audio;
-wire        pzx_req;
-wire        pzx_stop;
-wire        pzx_stop48k;
-wire        pzx_new_block;
 
 // TAP pulse length less the time since the last edge (at least one tick)
 function [12:0] tap_due(input [12:0] len, input [12:0] lag);

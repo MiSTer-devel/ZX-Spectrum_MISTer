@@ -92,6 +92,10 @@ reg   [1:0] wd_size_code;
 wire  [7:0] buff_dout;
 reg   [1:0] sd_block = 0;
 reg         format;
+reg         buff_wr;
+reg   [7:0] spt_addr;
+reg         scan_active = 0;
+wire        wre;
 generate
 	if(RWMODE) begin
 		wd1793_dpram sbuf
@@ -108,7 +112,6 @@ generate
 			.wren_b(wre & buff_wr & (addr == A_DATA) & ~scan_active),
 			.q_b(buff_dout)
 		);
-		reg buff_wr;
 	end else begin
 		assign buff_dout   = 0;
 		assign sd_buff_din = 0;
@@ -267,7 +270,7 @@ always @(posedge clk_sys) begin
 end
 
 wire        rde = rd & io_en;
-wire        wre = wr & io_en;
+assign      wre = wr & io_en;
 always @(posedge clk_sys) begin
 	reg old_wr, old_rd;
 
@@ -750,7 +753,6 @@ always @(posedge clk_sys) begin
 	end
 end
 
-reg        scan_active = 0;
 reg [19:0] scan_addr;
 reg        scan_wr;
 
@@ -774,7 +776,6 @@ generate
 		reg [53:0] edsk[1992];
 		reg  [7:0] spt[166];
 
-		reg  [7:0] spt_addr;
 		always @(posedge clk_sys) begin
 			{edsk_track,edsk_side,edsk_trackf,edsk_sidef,edsk_sector,edsk_sizecode,edsk_offset} <= edsk[edsk_addr];
 			edsk_spt <= spt[spt_addr];
