@@ -1089,6 +1089,7 @@ end
 
 reg [7:0] Rx, Gx, Bx;
 reg       hs,vs,hbl,vbl;
+reg       ret_on, ret_dark;
 always @(posedge CLK_VIDEO) if (ce_pix) begin
 	hs <= HSync;
 	if(~hs & HSync) vs <= VSync;
@@ -1102,8 +1103,12 @@ always @(posedge CLK_VIDEO) if (ce_pix) begin
 		'b11: {Gx,Rx,Bx} <= {3{ulap_color}};
 	endcase
 
-	if(gun_reticle && gun && ~status[74]) {Gx,Rx,Bx} <= (G | (R & B)) ? 24'h000000 : 24'hFFFFFF;
+	ret_on   <= gun_reticle && gun && ~status[74];
+	ret_dark <= G | (R & B);
 end
+
+// the reticle replaces the pixel after the register, not in front of it
+wire [23:0] gun_rgb = ret_on ? {24{~ret_dark}} : {Gx,Rx,Bx};
 
 reg [9:0] vcrop;
 wire [1:0] overscan = status[58:57];
@@ -1152,9 +1157,9 @@ video_mixer #(.LINE_LENGTH(896), .GAMMA(1)) video_mixer
 	.VSync(vs),
 	.HBlank(hbl),
 	.VBlank(vbl),
-	.R(Rx),
-	.G(Gx),
-	.B(Bx)
+	.R(gun_rgb[15:8]),
+	.G(gun_rgb[23:16]),
+	.B(gun_rgb[7:0])
 );
 
 assign VGA_SL = {scale==3, scale==2};
