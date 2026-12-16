@@ -20,7 +20,16 @@ module pzxplayer
 	output reg    stop48k,
 
 	output reg    cass_read,
-	input         cass_motor
+	input         cass_motor,
+
+	// for tape_info
+	output reg        info_blk,
+	output reg        info_len_we,
+	output reg [23:0] info_len,
+	output reg        info_dat_we,
+	output reg        info_txt_clr,
+	output reg        info_txt_we,
+	output reg  [7:0] info_byte
 );
 
 localparam ST_START   = 0;
@@ -64,6 +73,7 @@ reg [15:0] seq[32];
 reg  [7:0] data_byte;
 reg  [2:0] bit_idx;
 reg        brws_pend;
+reg        brws_txt;
 reg        puls_pend;
 reg        playing;
 reg        motor_d;
@@ -131,6 +141,7 @@ always @(posedge clk) if(clk_en) begin
 		stop      <= 0;
 		stop48k   <= 0;
 
+		info_blk <= 0; info_len_we <= 0; info_dat_we <= 0; info_txt_clr <= 0; info_txt_we <= 0;
 		if(emit) begin
 			emit  <= 0;
 			level <= ~level;
@@ -158,9 +169,11 @@ always @(posedge clk) if(clk_en) begin
 						offs  <= 0;
 						hi    <= 0;
 						state <= ST_SKIP;
+						brws_txt <= 0;
 						if(size_now)
 							case(tag)
 							"PULS": begin
+									info_blk <= 1;
 									level  <= 0;
 									pphase <= 0;
 									state  <= ST_PULS;
@@ -169,14 +182,16 @@ always @(posedge clk) if(clk_en) begin
 									puls_pend <= 1;
 								end
 							"DATA": begin
+									info_blk <= 1;
 									state <= ST_DATA;
 									if(!brws_pend && !puls_pend) new_block <= 1;
 									brws_pend <= 0;
 									puls_pend <= 0;
 								end
-							"PAUS": state <= ST_PAUS;
-							"STOP": state <= ST_STOP;
+							"PAUS": begin state <= ST_PAUS; info_blk <= 1; end
+							"STOP": begin state <= ST_STOP; info_blk <= 1; end
 							"BRWS": begin
+									info_txt_clr <= 1; brws_txt <= 1;
 									if(!brws_pend) new_block <= 1;
 									brws_pend <= 1;
 								end
@@ -251,6 +266,8 @@ always @(posedge clk) if(clk_en) begin
 					5: tail[15:8] <= host_tap_in;
 					6: p0 <= host_tap_in;
 					7: begin
+							info_len_we <= 1;
+							info_len <= bits_left[26:3] + (bits_left[2:0] != 0);
 							p1    <= host_tap_in;
 							sptr  <= 0;
 							offs  <= 0;
@@ -279,6 +296,7 @@ always @(posedge clk) if(clk_en) begin
 					pzx_req   <= ~pzx_ack;
 					blk_size  <= blk_size - 1'd1;
 					data_byte <= host_tap_in;
+					info_dat_we <= 1; info_byte <= host_tap_in;
 					bit_idx   <= 7;
 					state     <= ST_BIT;
 				end
@@ -347,6 +365,7 @@ always @(posedge clk) if(clk_en) begin
 			ST_SKIP: if(blk_size) begin
 					pzx_req  <= ~pzx_ack;
 					blk_size <= blk_size - 1'd1;
+					if(brws_txt) begin info_txt_we <= 1; info_byte <= host_tap_in; end
 				end
 				else begin
 					offs    <= 0;

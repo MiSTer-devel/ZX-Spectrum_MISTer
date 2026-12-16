@@ -128,6 +128,8 @@ localparam CONF_STR = {
 	"-;",
 	"O[6],Fast Tape Load,On,Off;",
 	"O[1],Tape Sound,On,Off;",
+	"O[80:79],Tape Info,Off,While Loading,Always;",
+	"O[81],Tape Info Position,Border,Picture;",
 	"O[24:22],CPU Speed,Original,7MHz,14MHz,28MHz,56MHz;",
 	"-;",
 	"R[0],Reset & Apply;",
@@ -1089,7 +1091,8 @@ end
 
 reg [7:0] Rx, Gx, Bx;
 reg       hs,vs,hbl,vbl;
-reg       ret_on, ret_dark;
+reg       ret_on, ret_dark, ov_on, ov_px;
+wire      ti_on, ti_px;
 always @(posedge CLK_VIDEO) if (ce_pix) begin
 	hs <= HSync;
 	if(~hs & HSync) vs <= VSync;
@@ -1105,10 +1108,14 @@ always @(posedge CLK_VIDEO) if (ce_pix) begin
 
 	ret_on   <= gun_reticle && gun && ~status[74];
 	ret_dark <= G | (R & B);
+	{ov_on, ov_px} <= {ti_on, ti_px};
 end
 
+// tape info: white text on the picture at half brightness
+wire [23:0] ov_rgb = ov_px ? 24'hFFFFFF : {1'b0, Gx[7:1], 1'b0, Rx[7:1], 1'b0, Bx[7:1]};
+
 // the reticle replaces the pixel after the register, not in front of it
-wire [23:0] gun_rgb = ret_on ? {24{~ret_dark}} : {Gx,Rx,Bx};
+wire [23:0] gun_rgb = ret_on ? {24{~ret_dark}} : ov_on ? ov_rgb : {Gx,Rx,Bx};
 
 reg [9:0] vcrop;
 wire [1:0] overscan = status[58:57];
@@ -1551,7 +1558,14 @@ smart_tape tape
 	.reg_b(cpu_reg[95:88]),
 	.rom_en(active_48_rom & ~ss_active),
 	.dout_en(tape_dout_en),
-	.dout(tape_dout)
+	.dout(tape_dout),
+
+	.info_mode((|status[80:79] & ~ss_active) ? status[80:79] - 1'd1 : 2'd2),
+	.info_pos(status[81]),
+	.clk_vid(CLK_VIDEO),
+	.hdly(p3_tim ? 4'd8 : (mZX & ~scorp_tim) ? 4'd2 : 4'd0),
+	.info_on(ti_on),
+	.info_px(ti_px)
 );
 
 reg tape_act = 0;
