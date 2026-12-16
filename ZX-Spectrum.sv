@@ -27,6 +27,56 @@ assign USER_OUT = '1;
 assign VGA_F1 = 0;
 assign {UART_RTS, UART_TXD, UART_DTR} = 0;
 
+// Forward declarations (identifiers used before their definitions below)
+wire [127:0] status;
+wire        ioctl_download;
+wire        tape_active;
+wire        tape_held;
+wire        cpu_p, cpu_n;
+reg  [4:0]  turbo = 5'b11111;
+reg         vsd_sel = 0;
+wire  [7:0] cpu_din;
+wire [211:0] snap_REG;
+wire        snap_REGSet;
+wire        snap_hwset;
+wire [211:0] ss_dir;
+wire        ss_dir_set;
+wire        ss_cpu_reset;
+wire        ss_active;
+wire        ss_joy_block;
+wire  [7:0] ss_ula_q;
+wire  [2:0] ss_ula_border;
+reg         NMI;
+wire [14:0] vram_addr;
+wire  [7:0] vram_dout;
+wire        tmx_avail;
+wire        need_apply;
+reg         en1080p;
+reg  [9:0]  vcrop;
+wire        mmc_ready;
+wire        sdss, sdclk, sdmosi, sdmiso;
+wire        tape_loaded;
+wire        tape_aud;
+reg         tape_act = 0;
+wire        ula_tape_in;
+wire        tape_adc, tape_adc_act;
+wire        psg_rd;
+wire  [2:0] gun;
+wire        gun_trig, gun_shot, gun_light, gun_white, gun_reticle;
+wire        fe_ear, gun_aux, psg_bffd, stack_sel;
+reg         stack_hn;
+reg         arch_set = 0;
+wire        gs_sel;
+wire [20:0] gs_mem_addr;
+wire  [7:0] gs_mem_dout, gs_mem_din;
+wire        gs_mem_rd, gs_mem_wr, gs_mem_ready;
+reg   [7:0] gs_mem_mask;
+reg         new_vmode = 0;
+wire        tape_led;
+reg         sd_act;
+wire        ce_cpu_sn;
+wire        ce_cpu_sp;
+
 assign AUDIO_S   = 1;
 assign AUDIO_MIX = status[3:2];
 
@@ -172,8 +222,8 @@ reg  ce_half;
 wire ce_cpu_p = cpu_en & cpu_p & ~snap_ay_busy;
 wire ce_cpu_n = cpu_en & cpu_n & ~snap_ay_busy;
 
-wire cpu_p = ~&turbo ? ce_cpu_tp : ce_cpu_sp;
-wire cpu_n = ~&turbo ? ce_cpu_tn : ce_cpu_sn;
+assign cpu_p = ~&turbo ? ce_cpu_tp : ce_cpu_sp;
+assign cpu_n = ~&turbo ? ce_cpu_tn : ce_cpu_sn;
 
 // Hold the tape while a faster CPU is halted: frame interrupts keep real time, so it would run ahead of a HALT delay
 reg cpu_halted;
@@ -234,7 +284,6 @@ always @(posedge clk_sys) begin
 	end
 end
 
-reg [4:0] turbo = 5'b11111;
 always @(posedge clk_sys) begin
 	reg [1:0] timeout;
 
@@ -272,7 +321,6 @@ wire [15:0] joy0 = ss_joy_block ? 16'd0 : gun_stick ? {joy0_hps[15:4], 4'd0} : j
 wire [15:0] joy1 = ss_joy_block ? 16'd0 : joy1_hps;
 wire  [1:0] buttons;
 wire        forced_scandoubler;
-wire [127:0] status;
 
 wire 			sd_rd_plus3;
 wire 			sd_wr_plus3;
@@ -311,7 +359,6 @@ wire        img_readonly;
 wire        ioctl_wr;
 wire [24:0] ioctl_addr;
 wire  [7:0] ioctl_dout;
-wire        ioctl_download;
 wire  [7:0] ioctl_index;
 wire        ioctl_wait;
 
@@ -381,7 +428,7 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(3)) hps_io
 );
 
 reg  [2:0] cur_mode = 0;
-wire       need_apply = status[12:10] != cur_mode;
+assign need_apply = status[12:10] != cur_mode;
 
 always @(posedge clk_sys) begin
 	if(reset) cur_mode <= status[12:10];
@@ -443,7 +490,7 @@ T80pa cpu
 	.DIRSet(snap_REGSet | ss_dir_set)
 );
 
-wire [7:0] cpu_din =  
+assign cpu_din =  
 		ss_dout_en ? ss_dout                                  :
 		~nMREQ   ? (tape_dout_en ? tape_dout : ram_dout)      :
 		~io_rd   ? port_ff                                    :
@@ -470,7 +517,6 @@ always @(posedge clk_sys) begin
 	if(old_rst & ~status[0]) init_reset <= 0;
 end
 
-reg NMI;
 reg old_F11;
 wire mni_pulse = ~old_F11 & Fn[11] & (mod[2:1] == 0); // F11 rising edge, mod 0/1 -> MNI
 always @(posedge clk_sys) begin
@@ -730,7 +776,7 @@ wire  [7:0] psg_dout;
 wire signed [17:0] ts_l, ts_r;
 wire        psg_sel = /*addr[0] &*/ addr[15] & ~addr[1];
 wire        psg_we  = psg_sel & ~nIORQ & ~nWR & nM1;
-wire        psg_rd  = psg_sel & addr[14];
+assign      psg_rd  = psg_sel & addr[14];
 reg         psg_reset;
 reg         snap_ay_bdir = 0;
 reg         snap_ay_bc;
@@ -853,14 +899,6 @@ gs #("rtl/gs105b.mif") gs
 	.OUTR(gs_r)
 );
 
-wire [20:0] gs_mem_addr;
-wire  [7:0] gs_mem_dout;
-wire  [7:0] gs_mem_din;
-wire        gs_mem_rd;
-wire        gs_mem_wr;
-wire        gs_mem_ready;
-reg   [7:0] gs_mem_mask;
-
 always_comb begin
 	gs_mem_mask = 0;
 	case(status[21:20])
@@ -883,7 +921,7 @@ ddram ddram
 	.ready(gs_mem_ready)
 );
 
-wire gs_sel = (addr[7:0] ==? 'b1011?011) & ~&status[21:20];
+assign gs_sel = (addr[7:0] ==? 'b1011?011) & ~&status[21:20];
 
 // Covox: write-only 8-bit DAC
 // #FB         - mono (Pentagon/classic)
@@ -976,10 +1014,6 @@ assign AUDIO_R = audio_r;
 
 
 ////////////////////   VIDEO   ///////////////////
-wire        ce_cpu_sn;
-wire        ce_cpu_sp;
-wire [14:0] vram_addr;
-wire  [7:0] vram_dout;
 wire  [7:0] port_ff;
 wire        ulap_sel;
 wire  [7:0] ulap_dout;
@@ -1005,7 +1039,7 @@ wire [1:0] scale = status[16:15];
 wire       HSync, VSync, HBlank, VBlank;
 wire       ulap_ena, ulap_mono, mode512;
 wire       ulap_avail = ~status[14] & ~trdos_en;
-wire       tmx_avail = ~status[13] & ~trdos_en;
+assign tmx_avail = ~status[13] & ~trdos_en;
 wire       snow_ena = status[25] & &turbo & ~plus3;
 wire       I,R,G,B;
 wire [7:0] ulap_color;
@@ -1020,8 +1054,7 @@ ULA ULA(.*, .din(cpu_dout), .page_ram(page_ram[2:0]), .tmx_avail(tmx_avail & ~sc
 
 //////////////////   LIGHT GUN   ///////////////////
 // 1 Magnum (#FE bit 6), 2 Magnum (AY R14), 3 Defender, 4-6 Gunstick, 7 Stack (#DF)
-wire [2:0] gun = status[72:70];
-wire       gun_trig, gun_shot, gun_light, gun_white, gun_reticle;
+assign gun = status[72:70];
 reg        gun_ce;
 always @(posedge clk_sys) gun_ce <= ce_7mn;
 
@@ -1056,7 +1089,7 @@ lightgun lightgun
 );
 
 // #FE bit 6 is the tape while it can play, else the gun: a toggling signal, or the light while the trigger is held
-wire       fe_ear = (gun == 1 && !tape_act && (!tape_loaded || tape_held)) ? (gun_trig ? gun_light : vcnt[0]) : ula_tape_in;
+assign fe_ear = (gun == 1 && !tape_act && (!tape_loaded || tape_held)) ? (gun_trig ? gun_light : vcnt[0]) : ula_tape_in;
 
 // the AY register selected on the default chip (Turbosound: #FF selects it)
 reg  [4:0] psg_reg;
@@ -1068,9 +1101,9 @@ always @(posedge clk_sys) begin
 		else psg_reg <= {|cpu_dout[7:4], cpu_dout[3:0]};
 	end
 end
-wire       gun_aux = (gun == 2) & psg_chip1 & (psg_reg == 14);
+assign gun_aux = (gun == 2) & psg_chip1 & (psg_reg == 14);
 // the +2A/+3 also reads the AY at #BFFD (The Living Daylights)
-wire       psg_bffd = addr[15] & ~addr[14] & ~addr[1];
+assign psg_bffd = addr[15] & ~addr[14] & ~addr[1];
 
 wire ce_sys = ce_7mp | (mode512 & ce_7mn);
 reg ce_sys1;
@@ -1117,7 +1150,6 @@ wire [23:0] ov_rgb = ov_px ? 24'hFFFFFF : {1'b0, Gx[7:1], 1'b0, Rx[7:1], 1'b0, B
 // the reticle replaces the pixel after the register, not in front of it
 wire [23:0] gun_rgb = ret_on ? {24{~ret_dark}} : ov_on ? ov_rgb : {Gx,Rx,Bx};
 
-reg [9:0] vcrop;
 wire [1:0] overscan = status[58:57];
 reg [1:0] wide;
 always @(posedge CLK_VIDEO) begin
@@ -1135,7 +1167,6 @@ always @(posedge CLK_VIDEO) begin
 	end
 end
 
-reg en1080p;
 always @(posedge CLK_VIDEO) en1080p <= (HDMI_WIDTH == 1920) && (HDMI_HEIGHT == 1080);
 
 wire [1:0] ar = status[5:4];
@@ -1171,7 +1202,6 @@ video_mixer #(.LINE_LENGTH(896), .GAMMA(1)) video_mixer
 
 assign VGA_SL = {scale==3, scale==2};
 
-reg new_vmode = 0;
 always @(posedge clk_sys) begin
 	reg [2:0] vmode;
 	
@@ -1199,9 +1229,8 @@ wire       mouse_sel = |status[35:34] & (addr[7:0] == 8'hDF) & mouse_reg_sel;
 wire       kemp_sel  = (addr[5:0] == 6'h1F) & ~mouse_sel & ~(scorp & beta_port & scorp_1ffd[1]);
 reg  [7:0] kemp_dout;
 // Stack: games read #00DF and wait for #FD (trigger, no light)
-wire       stack_sel = (gun == 7) & (addr[7:0] == 8'hDF);
+assign stack_sel = (gun == 7) & (addr[7:0] == 8'hDF);
 reg [15:0] m1_addr;
-reg        stack_hn;
 always @(posedge clk_sys) begin
 	if(m1) m1_addr <= addr;
 	if(io_rd & stack_sel) stack_hn <= (m1_addr == 16'hCFEC);
@@ -1267,7 +1296,6 @@ end
 //////////////////   MMC   //////////////////
 
 reg [1:0] mmc_mode;
-reg       vsd_sel = 0;
 always @(posedge clk_sys) begin
 	reg vhd_en = 0;
 
@@ -1288,7 +1316,6 @@ wire       mmc_mem_en;
 wire       mmc_rom_en;
 wire       mmc_ram_en;
 wire [3:0] mmc_ram_bank;
-wire       mmc_ready;
 
 divmmc divmmc
 (
@@ -1311,11 +1338,8 @@ divmmc divmmc
 	.spi_do(sdmosi)
 );
 
-wire sdss;
-wire sdclk;
 wire vsdmiso;
-wire sdmosi;
-wire sdmiso = vsd_sel ? vsdmiso : SD_MISO; 
+assign sdmiso = vsd_sel ? vsdmiso : SD_MISO; 
 
 sd_card sd_card
 (
@@ -1341,7 +1365,6 @@ assign SD_CS   = sdss   |  vsd_sel;
 assign SD_SCK  = sdclk  & ~vsd_sel;
 assign SD_MOSI = sdmosi & ~vsd_sel;
 
-reg sd_act;
 always @(posedge clk_sys) begin
 	reg old_mosi, old_miso;
 	integer timeout = 0;
@@ -1520,10 +1543,6 @@ wire        tape_req;
 wire        tape_dout_en;
 wire        tape_turbo;
 wire  [7:0] tape_dout;
-wire        tape_led;
-wire        tape_active;
-wire        tape_held;
-wire        tape_loaded;
 wire        tape_vin;
 
 smart_tape tape
@@ -1568,7 +1587,6 @@ smart_tape tape
 	.info_px(ti_px)
 );
 
-reg tape_act = 0;
 always @(posedge clk_sys) begin
 	int timeout = 0;
 	reg old_vin;
@@ -1581,10 +1599,9 @@ always @(posedge clk_sys) begin
 	else tape_act <= 0;
 end
 
-wire tape_aud    = ~status[1] & (tape_act ? ~tape_vin : tape_adc_act & ~tape_adc);
-wire ula_tape_in = tape_act ? ~tape_vin : tape_adc_act ? ~tape_adc : (ear_out | (~status[7] & mic_out));
+assign tape_aud = ~status[1] & (tape_act ? ~tape_vin : tape_adc_act & ~tape_adc);
+assign ula_tape_in = tape_act ? ~tape_vin : tape_adc_act ? ~tape_adc : (ear_out | (~status[7] & mic_out));
 
-wire tape_adc, tape_adc_act;
 ltc2308_tape ltc2308_tape
 (
 	.clk(CLK_50M),
@@ -1595,7 +1612,6 @@ ltc2308_tape ltc2308_tape
 
 //////////////////  ARCH SET  //////////////////
 
-reg       arch_set = 0;
 reg [5:0] arch;
 reg       arch_reset = 0;
 always @(posedge clk_sys) begin
@@ -1627,13 +1643,10 @@ end
 
 //////////////////  SNAPSHOT  //////////////////
 
-wire [211:0] snap_REG;
-wire         snap_REGSet;
 wire  [24:0] snap_addr;
 wire   [7:0] snap_data;
 wire         snap_wr;
 wire         snap_reset;
-wire         snap_hwset;
 wire   [5:0] snap_hw;
 wire  [31:0] snap_status;
 wire   [2:0] snap_border;
@@ -1701,14 +1714,9 @@ always @(posedge clk_sys) begin
 	end
 end
 
-wire        ss_active;
-wire        ss_joy_block;
 wire        ss_stop_req;
 wire        ss_stopped;
 wire        ss_freezing;
-wire        ss_cpu_reset;
-wire[211:0] ss_dir;
-wire        ss_dir_set;
 wire        ss_set_ports;
 wire  [2:0] ss_new_border;
 wire        ss_new_ear;
@@ -1718,8 +1726,6 @@ wire  [7:0] ss_new_1ffd;
 wire  [3:0] ss_bank;
 wire        ss_dout_en;
 wire  [7:0] ss_dout;
-wire  [7:0] ss_ula_q;
-wire  [2:0] ss_ula_border;
 
 wire [63:0] ss_rtc;
 wire [31:0] ss_timestamp;

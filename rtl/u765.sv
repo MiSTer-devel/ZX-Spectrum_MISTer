@@ -47,7 +47,7 @@ module u765 #(parameter CYCLES = 20'd4000, SPECCY_SPEEDLOCK_HACK = 0)
 	input      [1:0] img_mounted, // signaling that new image has been mounted
 	input            img_wp,      // write protect. latched at img_mounted
 	input     [31:0] img_size,    // size of image in bytes
-	output    [31:0] sd_lba,
+	output reg [31:0] sd_lba,
 	output reg [1:0] sd_rd,
 	output reg [1:0] sd_wr,
 	input            sd_ack,
@@ -190,12 +190,18 @@ end
 
 wire       rd = nWR & ~nRD;
 wire       wr = ~nWR & nRD;
-wire [7:0] i_total_sectors;
+reg [7:0] i_total_sectors;
 
 reg  [7:0] m_status;  //main status register
 reg  [7:0] m_data;    //data register
 
 assign dout = a0 ? m_data : m_status;
+
+reg       image_ready[2] = '{ 0, 0 };
+reg [1:0] image_scan_state[2] = '{ 0, 0 };
+reg[19:0] i_rpm_time[2][2] = '{'{CYCLES,CYCLES}, '{CYCLES,CYCLES}};
+reg [7:0] status[4] = '{0, 0, 0, 0}; //st0-3
+reg       i_current_drive, i_scan_lock = 0;
 
 always @(posedge clk_sys) begin
 
@@ -203,16 +209,13 @@ always @(posedge clk_sys) begin
 
 	//per-drive data
 	reg[31:0] image_size[2];
-	reg       image_ready[2] = '{ 0, 0 };
 	reg [7:0] image_tracks[2];
 	reg       image_sides[2]; //1 side - 0, 2 sides - 1
 	reg [1:0] image_wp;
 	reg       image_trackinfo_dirty[2];
 	reg       image_edsk[2]; //DSK - 0, EDSK - 1
-	reg [1:0] image_scan_state[2] = '{ 0, 0 };
 	reg [7:0] i_current_track_sectors[2][2];  //number of sectors on the current track /head/drive
 	reg [7:0] i_current_sector_pos[2][2]; //sector where the head currently positioned
-	reg[19:0] i_rpm_time[2][2] = '{'{CYCLES,CYCLES}, '{CYCLES,CYCLES}};
 	reg[19:0] i_steptimer[2], i_rpm_timer[2][2];
 	reg [3:0] i_step_state[2]; //counting cycles for steptimer
 
@@ -239,9 +242,7 @@ always @(posedge clk_sys) begin
 	reg [19:0] i_timeout;
 	reg [7:0] i_head_timer;
 	reg i_rtrack, i_write, i_rw_deleted;
-	reg [7:0] status[4] = '{0, 0, 0, 0}; //st0-3
 	state_t state, i_command;
-   reg i_current_drive, i_scan_lock = 0;
 	reg [3:0] i_srt; //stepping rate
 //	reg [3:0] i_hut; //head unload time
 //	reg [6:0] i_hlt; //head load time

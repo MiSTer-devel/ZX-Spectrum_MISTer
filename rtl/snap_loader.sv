@@ -34,7 +34,7 @@ module snap_loader #(parameter ARCH_ZX48, ARCH_ZX128, ARCH_ZX3, ARCH_P128, ARCH_
 	output [211:0] REG,
 	output         REGSet,
 
-	output  [24:0] addr,
+	output reg [24:0] addr,
 	output   [7:0] dout,
 	output         wr,
 
@@ -173,20 +173,6 @@ v2,v3
    27       49152  bytes  RAM dump 16384..65535
 */
 
-assign REG = snap_REG;
-assign REGSet = snap_REGSet;
-assign dout = snap_data;
-assign wr = snap_wr;
-assign reset = snap_reset;
-assign hwset = snap_hwset;
-assign hw = snap_hw;
-assign border = snap_border;
-assign reg_1ffd = snap_1ffd;
-assign reg_7ffd = snap_7ffd;
-assign ay_valid = snap_ay_valid;
-assign ay_regs = snap_ay;
-assign ioctl_wait = snap_wait;
-
 reg [211:0] snap_REG;
 reg         snap_REGSet;
 
@@ -209,6 +195,20 @@ reg [135:0] snap_ay;
 reg         snap_ay_hdr;
 reg         snap_ay_inuse;
 
+assign REG = snap_REG;
+assign REGSet = snap_REGSet;
+assign dout = snap_data;
+assign wr = snap_wr;
+assign reset = snap_reset;
+assign hwset = snap_hwset;
+assign hw = snap_hw;
+assign border = snap_border;
+assign reg_1ffd = snap_1ffd;
+assign reg_7ffd = snap_7ffd;
+assign ay_valid = snap_ay_valid;
+assign ay_regs = snap_ay;
+assign ioctl_wait = snap_wait;
+
 // SNA 128K state machine states
 localparam SNA128_IDLE    = 3'd0;
 localparam SNA128_PENDING = 3'd1; // Detect 48K vs 128K
@@ -228,6 +228,10 @@ reg [2:0]  sna128_cur_page;       // Current remaining page being loaded
 // Bypass stays active in DONE so the registered write of the final page
 // byte is not remapped by the 48K address translation below.
 wire sna128_bypass = (sna128_state == SNA128_REPLAY) || (sna128_state == SNA128_PAGES) || (sna128_state == SNA128_DONE);
+
+reg        hdrv1;
+reg  [7:0] snap_hdrlen;
+reg [24:0] addr_pre;
 
 always_comb begin
 	addr = addr_pre;
@@ -268,9 +272,7 @@ dpram #(.DATAWIDTH(8), .ADDRWIDTH(14)) sna128_buf
 	.q_b(bram_rd_data)
 );
 
-reg        hdrv1;
-reg  [7:0] snap_hdrlen;
-reg [24:0] addr_pre;
+reg [1:0] hold = 0;
 always_ff @(posedge clk_sys) begin
 	reg       old_download;
 	//reg [7:0] snap_mhw;
@@ -283,7 +285,6 @@ always_ff @(posedge clk_sys) begin
 	reg       wren;
 	reg [7:0] cnt;
 	reg       finish;
-	reg [1:0] hold = 0;
 	
 	hdrv1 <= (snap_hdrlen == 30);
 

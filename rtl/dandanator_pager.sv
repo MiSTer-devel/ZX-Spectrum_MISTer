@@ -17,13 +17,10 @@ module dandanator_pager(
     output [1:0] index_out
 );
 
-assign pulse_out = pulse;
-assign index_out = index;
-
 parameter MHZ = 112;
 localparam CMD_TOUT = MHZ * 130;        // 130us @112Mhz => 14560  ~ 14 bit
 localparam SEQ_TOUT = MHZ * 5000;       //   5ms @112Mhz => 560000 ~ 20 bit
-localparam ESP_TOUT = MHZ *  800;       // 800us @112Mhz
+localparam ESP_TOUT = MHZ *  800;       // 800us @112Mhz => 560000 ~ 20 bit
 localparam CMD_DELAY = MHZ *  18;       //  18us @112Mhz => 2016   ~ 11 bit
 localparam ESP_CMD_DELAY = MHZ * 9;     //   9us @112Mhz => 1008   ~ 10 bit
 localparam [11:0] NMI_CYCLE_LEN = MHZ * 22; //  22us @112Mhz => 2464  -> 12 bit
@@ -31,6 +28,11 @@ localparam NMI_PULSE_LEN = 70;
 // Real dandanator measured as: 22.083 us total NMI cycle with pulse of 625 ns (70 pulses at 112Mhz)
 
 wire pulse = addr[15:14] == 2'b00 && mreq_n == 1'b0 && wr_n == 1'b0;
+reg [1:0] index;
+
+assign pulse_out = pulse;
+assign index_out = index;
+
 reg [19:0] timer = 'd0;
 reg [7:0] cmd[3] = '{8'd0, 8'd0, 8'd0};
 reg [7:0] pic_ram[8]; // Actually bigger, but this should be enough for game loading
@@ -42,11 +44,9 @@ reg [5:0] restart_page = 'd0;
 reg restart_page_set = 1'b0;
 reg [7:0] nmi_count = 8'd0;
 reg [11:0] nmi_timer = 'd0;
-reg [1:0] index;
+reg pulse_last = 1'b0;
 
 always @(posedge clk) begin
-    reg pulse_last = 1'b0;
-    
     pulse_last <= pulse;
     if (~&timer) timer <= timer + 1'b1;
     

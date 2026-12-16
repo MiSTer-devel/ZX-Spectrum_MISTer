@@ -74,6 +74,76 @@ module wd1793 #(parameter RWMODE=0, EDSK=1)
 // 3:  5 x 1024 = 5.0KB
 // 4: 10 x 512  = 5.0KB
 
+// Register addresses
+localparam A_COMMAND         = 0;
+localparam A_STATUS          = 0;
+localparam A_TRACK           = 1;
+localparam A_SECTOR          = 2;
+localparam A_DATA            = 3;
+
+// States
+typedef enum 
+{
+	STATE_IDLE,
+
+	STATE_SEARCH,
+	STATE_SEARCH_1,
+
+	STATE_WAIT_READ,
+	STATE_WAIT_READ_1,
+	STATE_WAIT_READ_2,
+
+	STATE_READ,
+	STATE_READ_1,
+	STATE_READ_2,
+	STATE_READ_3,
+
+	STATE_WAIT_WRITE,
+	STATE_WAIT_WRITE_1,
+	STATE_WAIT_WRITE_2,
+
+	STATE_WRITE,
+	STATE_WRITE_1,
+	STATE_WRITE_2,
+
+	STATE_ABORT,
+	STATE_WAIT,
+	STATE_WAIT_2,
+	STATE_ENDCOMMAND
+} io_state_t;
+
+reg   [7:0] q;
+reg  [1:0] s_drq_busy;
+wire        s_drq  = s_drq_busy[1];
+wire        s_busy = s_drq_busy[0];
+reg         s_intrq;
+reg  [19:0] scan_addr;
+reg         scan_wr;
+reg         scan_active = 0;
+reg  [10:0] byte_addr;
+reg  [19:0] buff_a;
+reg   [1:0] wd_size_code;
+reg   [1:0] sd_block = 0;
+reg   [7:0] read_addr[6];
+reg         buff_rd;
+reg   [7:0] wdreg_track;
+reg   [7:0] wdreg_sector;
+reg   [7:0] wdreg_data;
+reg   [7:0] disk_track;		 // "real" heads position
+io_state_t  state = STATE_IDLE;
+reg  [15:0] wd_timer;
+
+reg   [1:0] edsk_sizecode = 0;      // sector size: 0=128K, 1=256K, 2=512K, 3=1024K
+reg         edsk_side = 0;          // Side number (0 or 1)
+reg   [6:0] edsk_track = 0;         // Track number
+reg   [7:0] edsk_sector = 0;        // Sector number 0..15
+reg  [19:0] edsk_offset = 0;
+reg   [7:0] edsk_trackf = 0, edsk_sidef = 0;
+reg  [10:0] edsk_addr, edsk_start;
+reg  [10:0] edsk_size = 0;
+wire [10:0] edsk_next = ((edsk_addr + 1'd1) >= edsk_size) ? 11'd0 : edsk_addr + 1'd1;
+reg   [7:0] spt_size = 0;
+
 assign dout      = q;
 assign drq       = s_drq;
 assign busy      = s_busy;
@@ -85,13 +155,12 @@ assign buff_read = ((addr == A_DATA) && buff_rd);
 
 reg   [7:0] sectors_per_track, edsk_spt = 0;
 wire [10:0] sector_size = 11'd128 << wd_size_code;
-reg  [10:0] byte_addr;
-reg  [19:0] buff_a;
-reg   [1:0] wd_size_code;
 
 wire  [7:0] buff_dout;
-reg   [1:0] sd_block = 0;
 reg         format;
+reg         buff_wr;
+reg   [7:0] spt_addr;
+wire        wre;
 generate
 	if(RWMODE) begin
 		wd1793_dpram sbuf
@@ -108,7 +177,6 @@ generate
 			.wren_b(wre & buff_wr & (addr == A_DATA) & ~scan_active),
 			.q_b(buff_dout)
 		);
-		reg buff_wr;
 	end else begin
 		assign buff_dout   = 0;
 		assign sd_buff_din = 0;
@@ -158,45 +226,6 @@ always @* begin
 end
 
 
-// Register addresses
-localparam A_COMMAND         = 0;
-localparam A_STATUS          = 0;
-localparam A_TRACK           = 1;
-localparam A_SECTOR          = 2;
-localparam A_DATA            = 3;
-
-// States
-typedef enum 
-{
-	STATE_IDLE,
-
-	STATE_SEARCH,
-	STATE_SEARCH_1,
-
-	STATE_WAIT_READ,
-	STATE_WAIT_READ_1,
-	STATE_WAIT_READ_2,
-
-	STATE_READ,
-	STATE_READ_1,
-	STATE_READ_2,
-	STATE_READ_3,
-
-	STATE_WAIT_WRITE,
-	STATE_WAIT_WRITE_1,
-	STATE_WAIT_WRITE_2,
-
-	STATE_WRITE,
-	STATE_WRITE_1,
-	STATE_WRITE_2,
-
-	STATE_ABORT,
-	STATE_WAIT,
-	STATE_WAIT_2,
-	STATE_ENDCOMMAND
-} io_state_t;
-
-
 // common status bits
 wire        s_readonly = (wp | !RWMODE);
 reg			s_crcerr;
@@ -209,21 +238,10 @@ reg 			cmd_mode;
 // allow write protect flag
 reg 			s_wpe;
 
-// DRQ/BUSY are always going together
-reg	[1:0]	s_drq_busy;
-wire			s_drq  = s_drq_busy[1];
-wire			s_busy = s_drq_busy[0];
-reg         s_intrq;
-
-reg   [7:0] wdreg_track;
-reg   [7:0] wdreg_sector;
-reg   [7:0] wdreg_data;
 wire  [7:0] wdreg_status = cmd_mode == 0 ?
 	{~ready, s_readonly & s_wpe, s_headloaded, s_seekerr | ~ready, s_crcerr, !disk_track, s_index, s_busy}:
 	{~ready, s_readonly & s_wpe, s_wrfault,    s_seekerr | ~ready, s_crcerr, s_lostdata,  s_drq,   s_busy};
 
-reg   [7:0] read_addr[6];
-reg   [7:0] q;
 always @* begin
 	case (addr)
 		A_STATUS: q = wdreg_status;
@@ -233,12 +251,9 @@ always @* begin
 	endcase
 end
 
-reg         buff_rd;
 reg         step_direction; // last step direction
 
-reg   [7:0] disk_track;		 // "real" heads position
 reg  [10:0]	data_length;	 // this many bytes to transfer during read/write ops
-io_state_t  state = STATE_IDLE;
 
 // Reusable expressions
 wire  [7:0] next_track  = (din[6] ? din[5] : step_direction) ? disk_track - 1'd1 : disk_track + 1'd1;
@@ -247,7 +262,6 @@ wire [10:0]	next_length = data_length - 1'b1;
 // Watchdog
 reg         watchdog_set;
 wire        watchdog_bark = (wd_timer == 0);
-reg  [15:0] wd_timer;
 always @(posedge clk_sys) begin
 	if(ce) begin
 		if(watchdog_set) wd_timer <= 4096;
@@ -267,7 +281,7 @@ always @(posedge clk_sys) begin
 end
 
 wire        rde = rd & io_en;
-wire        wre = wr & io_en;
+assign      wre = wr & io_en;
 always @(posedge clk_sys) begin
 	reg old_wr, old_rd;
 
@@ -750,31 +764,12 @@ always @(posedge clk_sys) begin
 	end
 end
 
-reg        scan_active = 0;
-reg [19:0] scan_addr;
-reg        scan_wr;
-
-reg  [1:0] edsk_sizecode = 0;      // sector size: 0=128K, 1=256K, 2=512K, 3=1024K
-reg        edsk_side = 0;          // Side number (0 or 1)
-reg  [6:0] edsk_track = 0;         // Track number
-reg  [7:0] edsk_sector = 0;        // Sector number 0..15
-reg [19:0] edsk_offset = 0;
-reg  [7:0] edsk_trackf = 0, edsk_sidef = 0;
-
-reg [10:0] edsk_addr, edsk_start;
-
-reg [10:0] edsk_size = 0;
-wire[10:0] edsk_next = ((edsk_addr + 1'd1) >= edsk_size) ? 11'd0 : edsk_addr + 1'd1;
-
-reg  [7:0] spt_size = 0;
-
 generate
 	if(EDSK) begin
 		wire [7:0] scan_data = RWMODE ? buff_dout : input_data;
 		reg [53:0] edsk[1992];
 		reg  [7:0] spt[166];
 
-		reg  [7:0] spt_addr;
 		always @(posedge clk_sys) begin
 			{edsk_track,edsk_side,edsk_trackf,edsk_sidef,edsk_sector,edsk_sizecode,edsk_offset} <= edsk[edsk_addr];
 			edsk_spt <= spt[spt_addr];
@@ -889,7 +884,7 @@ module wd1793_dpram #(parameter DATAWIDTH=8, ADDRWIDTH=11)
 	output reg [DATAWIDTH-1:0] q_b
 );
 
-logic [DATAWIDTH-1:0] ram[0:(1<<ADDRWIDTH)-1];
+(* ramstyle = "M20K, no_rw_check" *) logic [DATAWIDTH-1:0] ram[0:(1<<ADDRWIDTH)-1];
 
 always_ff@(posedge clock) begin
 	if(wren_a) begin

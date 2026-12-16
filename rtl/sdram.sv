@@ -32,7 +32,7 @@ module sdram
    input             clk,         // clock ~100MHz
                                   //
                                   // SDRAM_* - signals to the MT48LC16M16 chip
-   inout  reg [15:0] SDRAM_DQ,    // 16 bit bidirectional data bus
+   inout      [15:0] SDRAM_DQ,    // 16 bit bidirectional data bus
    output reg [12:0] SDRAM_A,     // 13 bit multiplexed address bus
    output reg        SDRAM_DQML,  // two byte masks
    output reg        SDRAM_DQMH,  // 
@@ -51,6 +51,8 @@ module sdram
    input             rd,          // cpu requests read
    output reg        ready        // dout is valid. Ready to accept new read/write.
 );
+
+reg  [2:0] command;
 
 assign SDRAM_CKE  = 1;
 assign SDRAM_nCS  = 0;
@@ -82,11 +84,14 @@ wire [2:0] CMD_AUTO_REFRESH    = 3'b001;
 wire [2:0] CMD_LOAD_MODE       = 3'b000;
 
 reg [13:0] refresh_count = startup_refresh_max - sdram_startup_cycles;
-reg  [2:0] command;
 reg [24:0] save_addr;
 
 reg [15:0] data;
 assign dout = save_addr[0] ? data[15:8] : data[7:0];
+
+reg [15:0] dq_out;
+reg        dq_oe = 0;
+assign SDRAM_DQ = dq_oe ? dq_out : 16'bZ;
 
 typedef enum
 {
@@ -96,6 +101,9 @@ typedef enum
 	STATE_IDLE_4, STATE_IDLE_5, STATE_IDLE_6, STATE_IDLE_7
 } state_t;
 
+reg save_we = 1;
+state_t state = STATE_STARTUP;
+
 always @(posedge clk) begin
 	reg old_we, old_rd;
 	reg [CAS_LATENCY:0] data_ready_delay;
@@ -103,11 +111,10 @@ always @(posedge clk) begin
 	reg  [7:0] new_data;
 	reg        new_we;
 	reg        new_rd;
-	reg        save_we = 1;
 
-	state_t state = STATE_STARTUP;
-
-	SDRAM_DQ <= 16'bZ;
+	dq_oe <= 0;
+	// Load dq_out every clock without an enable so it shares the IOB enable with dq_oe.
+	dq_out <= {new_data[7:0], new_data[7:0]};
 	command  <= CMD_NOP;
 	refresh_count  <= refresh_count+1'b1;
 
@@ -180,7 +187,7 @@ always @(posedge clk) begin
 			SDRAM_A     <= {save_we & ~save_addr[0], save_we & save_addr[0], 2'b10, save_addr[22:14]};
 			if(save_we) begin
 				command  <= CMD_WRITE;
-				SDRAM_DQ <= {new_data[7:0], new_data[7:0]};
+				dq_oe    <= 1;
 				ready    <= 1;
 				state    <= STATE_IDLE_2;
 			end

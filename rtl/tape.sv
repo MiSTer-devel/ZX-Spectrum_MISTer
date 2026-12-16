@@ -57,7 +57,7 @@ module tape
 
 	input         rd_en,
 	output        rd,
-	output [24:0] addr,
+	output reg [24:0] addr,
 	input   [7:0] din,
 
 	// for tape_info
@@ -82,6 +82,24 @@ wire [23:0] z_len;
 wire        x_blk, x_len_we, x_dat_we, x_txt_clr, x_txt_we;
 wire  [7:0] x_byte;
 wire [23:0] x_len;
+
+reg         play_pause;
+reg   [7:0] din_r;
+wire        tzx_audio;
+wire        tzx_req;
+reg         tzx_ack;
+wire        tzx_loop_start;
+wire        tzx_loop_next;
+wire        tzx_stop;
+wire        tzx_stop48k;
+wire        tzx_new_block;
+reg         tzx_restart_block;
+reg         tzx_skip_block;
+wire        pzx_audio;
+wire        pzx_req;
+wire        pzx_stop;
+wire        pzx_stop48k;
+wire        pzx_new_block;
 
 tzxplayer #(.TZX_MS(CLOCK/1000)) tzxplayer
 (
@@ -135,31 +153,15 @@ pzxplayer #(.PZX_MS(CLOCK/1000)) pzxplayer
 	.info_byte(x_byte)
 );
 
+reg   [7:0] data;
+reg         rd_req;
+
 assign rd   = rd_req & rd_en;
 assign dout = data;
 
 reg  [24:0] read_cnt;
 reg         read_done;
-reg   [7:0] data;
-reg         rd_req;
 reg  [24:0] size;
-reg         play_pause;
-reg  [7:0]  din_r;
-wire        tzx_audio;
-wire        tzx_req;
-reg         tzx_ack;
-wire        tzx_loop_start;
-wire        tzx_loop_next;
-wire        tzx_stop;
-wire        tzx_stop48k;
-wire        tzx_new_block;
-reg         tzx_restart_block;
-reg         tzx_skip_block;
-wire        pzx_audio;
-wire        pzx_req;
-wire        pzx_stop;
-wire        pzx_stop48k;
-wire        pzx_new_block;
 
 reg         t_blk, t_len_we, t_dat_we;
 reg  [24:0] t_pos;
@@ -623,14 +625,16 @@ module smart_tape
 	output        info_px
 );
 
+wire tape_ld1 = ((addr >= 'h5CA) & (addr < 'h5D8) & rom_en & turbo);
+wire tape_ld2 = ((addr >= 'h56C) & (addr < 'h58F) & rom_en & turbo);
+reg [24:0] act_cnt;
+reg  [7:0] tape_stub[14] = '{'h18, 'hFE, 'h2E, 'hFF, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+
 assign dout_en = tape_ld1 | tape_ld2;
 assign dout    = tape_ld2 ? 8'h0 : tape_stub[addr - 16'h5CA];
 assign led     = act_cnt[24] ? act_cnt[23:16] > act_cnt[7:0] : act_cnt[23:16] <= act_cnt[7:0];
 
-reg [24:0] act_cnt;
 always @(posedge clk_sys) if(active || ~(available ^ act_cnt[24]) || act_cnt[23:0]) act_cnt <= act_cnt + 1'd1;
-
-reg  [7:0] tape_stub[14] = '{'h18, 'hFE, 'h2E, 'hFF, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 wire [7:0] tape_dout;
 reg  [1:0] tape_mode_reg;
 
@@ -658,9 +662,6 @@ tape tape
 	.rd_en(buff_rd_en),
 	.rd(buff_rd)
 );
-
-wire tape_ld1 = ((addr >= 'h5CA) & (addr < 'h5D8) & rom_en & turbo);
-wire tape_ld2 = ((addr >= 'h56C) & (addr < 'h58F) & rom_en & turbo);
 
 reg  [8:0] ld_gap = '1;
 reg  [7:0] ld_b;

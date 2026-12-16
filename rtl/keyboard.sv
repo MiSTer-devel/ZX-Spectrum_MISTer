@@ -165,11 +165,11 @@ wire ctrl = mod[2] | right_ctrl;
 reg  [6:0] caps_keys = 0;
 wire [6:0] caps_key = {code == 8'h76, code == 8'h58, code == 8'h66, code == 8'h74, code == 8'h75, code == 8'h72, code == 8'h6B};
 
+reg old_reset_mtx = 0;
 always @(posedge clk_sys) begin
-	reg old_reset = 0;
-	old_reset <= reset;
+	old_reset_mtx <= reset;
 
-	if(~old_reset & reset)begin
+	if(~old_reset_mtx & reset)begin
 		keys[0] <= 5'b11111;
 		keys[1] <= 5'b11111;
 		keys[2] <= 5'b11111;
@@ -493,17 +493,17 @@ reg [8:0] auto[46] = '{
 	255
 };
 
+reg [5:0] auto_pos = 0;
+reg old_reset_auto = 0;
 always @(posedge clk_sys) begin
 	integer div;
-	reg [5:0] auto_pos = 0;
-	reg old_reset = 0;
 	reg old_state;
 
 	input_strobe <= 0;
-	old_reset <= reset;
+	old_reset_auto <= reset;
 	old_state <= ps2_key[10];
 
-	if(~old_reset & reset)begin
+	if(~old_reset_auto & reset)begin
 		auto_pos <= 0;
 	end else begin
 		if(auto[auto_pos] == 255) begin
