@@ -72,6 +72,10 @@ wire  [7:0] gs_mem_dout, gs_mem_din;
 wire        gs_mem_rd, gs_mem_wr, gs_mem_ready;
 reg   [7:0] gs_mem_mask;
 reg         new_vmode = 0;
+wire        tape_led;
+reg         sd_act;
+wire        ce_cpu_sn;
+wire        ce_cpu_sp;
 
 assign AUDIO_S   = 1;
 assign AUDIO_MIX = status[3:2];
@@ -174,6 +178,8 @@ localparam CONF_STR = {
 	"-;",
 	"O[6],Fast Tape Load,On,Off;",
 	"O[1],Tape Sound,On,Off;",
+	"O[80:79],Tape Info,Off,While Loading,Always;",
+	"O[81],Tape Info Position,Border,Picture;",
 	"O[24:22],CPU Speed,Original,7MHz,14MHz,28MHz,56MHz;",
 	"-;",
 	"R[0],Reset & Apply;",
@@ -1008,8 +1014,6 @@ assign AUDIO_R = audio_r;
 
 
 ////////////////////   VIDEO   ///////////////////
-wire        ce_cpu_sn;
-wire        ce_cpu_sp;
 wire  [7:0] port_ff;
 wire        ulap_sel;
 wire  [7:0] ulap_dout;
@@ -1120,6 +1124,8 @@ end
 
 reg [7:0] Rx, Gx, Bx;
 reg       hs,vs,hbl,vbl;
+reg       ret_on, ret_dark, ov_on, ov_px;
+wire      ti_on, ti_px;
 always @(posedge CLK_VIDEO) if (ce_pix) begin
 	hs <= HSync;
 	if(~hs & HSync) vs <= VSync;
@@ -1133,8 +1139,16 @@ always @(posedge CLK_VIDEO) if (ce_pix) begin
 		'b11: {Gx,Rx,Bx} <= {3{ulap_color}};
 	endcase
 
-	if(gun_reticle && gun && ~status[74]) {Gx,Rx,Bx} <= (G | (R & B)) ? 24'h000000 : 24'hFFFFFF;
+	ret_on   <= gun_reticle && gun && ~status[74];
+	ret_dark <= G | (R & B);
+	{ov_on, ov_px} <= {ti_on, ti_px};
 end
+
+// tape info: white text on the picture at half brightness
+wire [23:0] ov_rgb = ov_px ? 24'hFFFFFF : {1'b0, Gx[7:1], 1'b0, Rx[7:1], 1'b0, Bx[7:1]};
+
+// the reticle replaces the pixel after the register, not in front of it
+wire [23:0] gun_rgb = ret_on ? {24{~ret_dark}} : ov_on ? ov_rgb : {Gx,Rx,Bx};
 
 wire [1:0] overscan = status[58:57];
 reg [1:0] wide;
@@ -1181,9 +1195,9 @@ video_mixer #(.LINE_LENGTH(896), .GAMMA(1)) video_mixer
 	.VSync(vs),
 	.HBlank(hbl),
 	.VBlank(vbl),
-	.R(Rx),
-	.G(Gx),
-	.B(Bx)
+	.R(gun_rgb[15:8]),
+	.G(gun_rgb[23:16]),
+	.B(gun_rgb[7:0])
 );
 
 assign VGA_SL = {scale==3, scale==2};
@@ -1351,7 +1365,6 @@ assign SD_CS   = sdss   |  vsd_sel;
 assign SD_SCK  = sdclk  & ~vsd_sel;
 assign SD_MOSI = sdmosi & ~vsd_sel;
 
-reg sd_act;
 always @(posedge clk_sys) begin
 	reg old_mosi, old_miso;
 	integer timeout = 0;
@@ -1530,7 +1543,6 @@ wire        tape_req;
 wire        tape_dout_en;
 wire        tape_turbo;
 wire  [7:0] tape_dout;
-wire        tape_led;
 wire        tape_vin;
 
 smart_tape tape
@@ -1565,7 +1577,14 @@ smart_tape tape
 	.reg_b(cpu_reg[95:88]),
 	.rom_en(active_48_rom & ~ss_active),
 	.dout_en(tape_dout_en),
-	.dout(tape_dout)
+	.dout(tape_dout),
+
+	.info_mode((|status[80:79] & ~ss_active) ? status[80:79] - 1'd1 : 2'd2),
+	.info_pos(status[81]),
+	.clk_vid(CLK_VIDEO),
+	.hdly(p3_tim ? 4'd8 : (mZX & ~scorp_tim) ? 4'd2 : 4'd0),
+	.info_on(ti_on),
+	.info_px(ti_px)
 );
 
 always @(posedge clk_sys) begin
