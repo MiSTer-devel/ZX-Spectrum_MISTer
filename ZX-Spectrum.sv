@@ -295,14 +295,23 @@ wire [31:0] sd_lba_ss;
 wire  [5:0] sd_blk_cnt_ss;
 wire  [7:0] sd_buff_din_ss;
 
-wire [31:0] sd_lba[3] = '{plus3_fdd_ready ? sd_lba_plus3 : sd_lba_wd, sd_lba_mmc, sd_lba_ss};
+wire 			sd_rd_bdi;
+wire 			sd_wr_bdi;
+wire [31:0] sd_lba_bdi;
+wire [7:0]  sd_buff_din_bdi;
+
+wire [31:0] sd_lba_fdd = plus3_fdd_ready ? sd_lba_plus3 : plusd_en ? sd_lba_wd : sd_lba_bdi;
+wire        sd_rd_fdd  = plus3_fdd_ready ? sd_rd_plus3  : plusd_en ? sd_rd_wd  : sd_rd_bdi;
+wire        sd_wr_fdd  = plus3_fdd_ready ? sd_wr_plus3  : plusd_en ? sd_wr_wd  : sd_wr_bdi;
+wire  [7:0] sd_din_fdd = plus3_fdd_ready ? sd_buff_din_plus3 : plusd_en ? sd_buff_din_wd : sd_buff_din_bdi;
+wire [31:0] sd_lba[3] = '{sd_lba_fdd, sd_lba_mmc, sd_lba_ss};
 wire  [5:0] sd_blk_cnt[3] = '{6'd0, 6'd0, sd_blk_cnt_ss};
-wire  [2:0] sd_rd = {sd_rd_ss, sd_rd_mmc, plus3_fdd_ready ? sd_rd_plus3 : sd_rd_wd};
-wire  [2:0] sd_wr = {sd_wr_ss, sd_wr_mmc, plus3_fdd_ready ? sd_wr_plus3 : sd_wr_wd};
+wire  [2:0] sd_rd = {sd_rd_ss, sd_rd_mmc, sd_rd_fdd};
+wire  [2:0] sd_wr = {sd_wr_ss, sd_wr_mmc, sd_wr_fdd};
 wire  [2:0] sd_ack;
 wire [13:0] sd_buff_addr;
 wire  [7:0] sd_buff_dout;
-wire  [7:0] sd_buff_din[3] = '{plus3_fdd_ready ? sd_buff_din_plus3 : sd_buff_din_wd, sd_buff_din_mmc, sd_buff_din_ss};
+wire  [7:0] sd_buff_din[3] = '{sd_din_fdd, sd_buff_din_mmc, sd_buff_din_ss};
 wire        sd_buff_wr;
 wire  [2:0] img_mounted;
 wire [63:0] img_size;
@@ -423,7 +432,7 @@ T80pa cpu
 	.CLK(clk_sys),
 	.CEN_p(ce_cpu_p),
 	.CEN_n(ce_cpu_n),
-	.WAIT_n(mmc_ready),
+	.WAIT_n(mmc_ready & ~bdi_hold),
 	.INT_n(nINT),
 	.NMI_n(~NMI & dan_nmi_n),
 	.BUSRQ_n(nBUSRQ),
@@ -1372,11 +1381,16 @@ reg         fdd_ready;
 reg         fdd_drive1;
 reg         fdd_side;
 reg         fdd_reset;
-wire        fdd_intrq;
-wire        fdd_drq;
+wire        wd_intrq, bdi_intrq;
+wire        wd_drq, bdi_drq;
+wire        fdd_intrq = plusd_en ? wd_intrq : bdi_intrq;
+wire        fdd_drq   = plusd_en ? wd_drq   : bdi_drq;
+wire  [7:0] bdi_dout;
+wire        bdi_hold;
+reg         bdi_sys_wr;
 wire        fdd_sel  = trdos_en & addr[2] & addr[1] & (~scorp | addr[0]);
 reg         fdd_ro;
-wire  [7:0] wdc_dout = (addr[7] & ~plusd_en) ? {fdd_intrq, fdd_drq, 6'h3F} : wd_dout;
+wire  [7:0] wdc_dout = (addr[7] & ~plusd_en) ? {fdd_intrq, fdd_drq, 6'h3F} : plusd_en ? wd_dout : bdi_dout;
 
 reg         plus3_fdd_ready;
 wire        plus3_fdd = ~addr[1] & addr[13] & ~addr[14] & ~addr[15] & plus3 & ~page_disable;
@@ -1407,6 +1421,7 @@ always @(posedge clk_sys) begin
 
 	if(cold_reset) {plus3_fdd_ready, fdd_ready, plusd_en} <= 0;
 	if(reset)      {plusd_mem, trdos_en} <= 0;
+	bdi_sys_wr <= 0;
 
 	old_mounted <= img_mounted[0];
 	if(~old_mounted & img_mounted[0]) begin
@@ -1434,6 +1449,7 @@ always @(posedge clk_sys) begin
 	end else begin
 		plusd_mem <= 0;
 		if(~old_wr & io_wr & fdd_sel & addr[7]) {fdd_side, fdd_reset, fdd_drive1} <= {~cpu_dout[4], ~cpu_dout[2], !cpu_dout[1:0]};
+		bdi_sys_wr <= ~old_wr & io_wr & fdd_sel & addr[7];
 		if(m1 && ~old_m1) begin
 			// Keep the reduction OR: `addr[15:14] & <1 bit>` zero-extends and tests
 			// addr[14] alone, which stops TR-DOS paging out in #8000-#BFFF.
@@ -1456,8 +1472,8 @@ wd1793 #(1) wd1793
 	.addr(plusd_en ? addr[4:3] : addr[6:5]),
 	.din(cpu_dout),
 	.dout(wd_dout),
-	.drq(fdd_drq),
-	.intrq(fdd_intrq),
+	.drq(wd_drq),
+	.intrq(wd_intrq),
 
 	.img_mounted(img_mounted[0]),
 	.img_size(img_size[19:0]),
@@ -1484,6 +1500,36 @@ wd1793 #(1) wd1793
 	.buff_din(0)
 );
 
+
+bdi_vg93 bdi
+(
+	.clk(clk_sys),
+	.reset(reset),
+	.io_en(fdd_sel & ~addr[7] & ~plusd_en & ~nIORQ & nM1),
+	.rd(~nRD),
+	.wr(~nWR),
+	.addr(addr[6:5]),
+	.din(cpu_dout),
+	.dout(bdi_dout),
+	.sys_wr(bdi_sys_wr),
+	.drq(bdi_drq),
+	.intrq(bdi_intrq),
+	.hold(bdi_hold),
+
+	.img_mounted(img_mounted[0]),
+	.img_size(fdd_ready ? img_size[19:0] : 20'd0),
+	.img_ro(fdd_ro),
+	.layout(ioctl_index[7:6] == 1),
+	.sd_lba(sd_lba_bdi),
+	.sd_rd(sd_rd_bdi),
+	.sd_wr(sd_wr_bdi),
+	.sd_ack(sd_ack[0]),
+	.sd_buff_addr(sd_buff_addr[8:0]),
+	.sd_buff_dout(sd_buff_dout),
+	.sd_buff_din(sd_buff_din_bdi),
+	.sd_buff_wr(sd_buff_wr),
+	.ready()
+);
 
 u765 #(20'd1800,1) u765
 (
